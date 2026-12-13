@@ -1,0 +1,15 @@
+# .NET
+[Bb]in/
+[Oo]bj/
+artifacts/
+TestResults/
+*.nupkg
+*.snupkg
+
+# IDEs and local settings
+.vs/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+.DS_Store
