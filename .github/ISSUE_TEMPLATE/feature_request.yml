@@ -1,0 +1,14 @@
+name: Feature request
+description: Suggest a change to the library or CLI.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What would you like to achieve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How would you like PsuCtl to support this?

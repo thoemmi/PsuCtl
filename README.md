@@ -28,6 +28,16 @@ dotnet publish src/ThomasFreudenberg.PsuCtl.Cli -c Release
 On macOS, if the Homebrew .NET SDK cannot find OpenSSL during linking, run
 `export LIBRARY_PATH="$(brew --prefix)/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"` before publishing.
 
+## Contributing
+
+You can contribute without owning a power supply. The [contributing guide][contributing]
+explains how to run tests, report bugs and suggest features.
+Please follow the [code of conduct][conduct] and [report security concerns privately][security].
+
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/thoemmi/PsuCtl/blob/main/LICENSE)
+
+[contributing]: https://github.com/thoemmi/PsuCtl/blob/main/CONTRIBUTING.md
+[conduct]: https://github.com/thoemmi/PsuCtl/blob/main/CODE_OF_CONDUCT.md
+[security]: https://github.com/thoemmi/PsuCtl/blob/main/SECURITY.md
