@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>psuctl</AssemblyName>
+    <RootNamespace>ThomasFreudenberg.PsuCtl.Cli</RootNamespace>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
+    <ProjectReference Include="../ThomasFreudenberg.PsuCtl/ThomasFreudenberg.PsuCtl.csproj" />
+  </ItemGroup>
+</Project>

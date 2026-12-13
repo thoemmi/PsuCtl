@@ -1,0 +1,9 @@
+workflow: GitHubFlow/v1
+calculation:
+  semantic-version-format: Loose
+  branches:
+    main:
+      increment: Minor
+      label: preview
+output:
+  assembly-informational-format: '{Major}.{Minor}{PreReleaseLabelWithDash}+{ShortSha}'

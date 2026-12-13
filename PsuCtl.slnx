@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ThomasFreudenberg.PsuCtl/ThomasFreudenberg.PsuCtl.csproj" />
+    <Project Path="src/ThomasFreudenberg.PsuCtl.Cli/ThomasFreudenberg.PsuCtl.Cli.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ThomasFreudenberg.PsuCtl.Tests/ThomasFreudenberg.PsuCtl.Tests.csproj" />
+  </Folder>
+</Solution>
