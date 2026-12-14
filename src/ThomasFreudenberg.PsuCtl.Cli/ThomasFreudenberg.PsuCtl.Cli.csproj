@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="GitVersion.MsBuild" PrivateAssets="all" />
     <PackageReference Include="System.CommandLine" />
     <ProjectReference Include="../ThomasFreudenberg.PsuCtl/ThomasFreudenberg.PsuCtl.csproj" />
   </ItemGroup>
