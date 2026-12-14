@@ -4,11 +4,15 @@
     <IsAotCompatible>true</IsAotCompatible>
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- The test assembly generates its own GitVersionInformation class. -->
+    <GenerateGitVersionInformation>false</GenerateGitVersionInformation>
     <Description>USB serial control for programmable bench power supplies.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="System.IO.Ports" />
+    <InternalsVisibleTo Include="ThomasFreudenberg.PsuCtl.Tests" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

@@ -1,7 +1,42 @@
 # PsuCtl
 
 PsuCtl is a .NET library and command-line tool for programmable bench power supplies.
-The first planned device is the Kiprim DC310S over USB serial.
+The library communicates with the Kiprim DC310S over USB serial.
+
+## Read a DC310S
+
+Connect the rear USB port and pass the serial port name to your application,
+for example `/dev/cu.usbserial-21120` on macOS, `COM3` on Windows or
+`/dev/ttyUSB0` on Linux. Use `System.IO.Ports.SerialPort.GetPortNames()`
+to list ports. This example leaves the output and setpoints unchanged.
+
+```csharp
+using ThomasFreudenberg.PsuCtl;
+
+using var supply = Dc310s.Open(args[0]);
+var settings = supply.ReadSettings();
+var measured = supply.ReadMeasurements();
+Console.WriteLine($"{supply.Identity.Model} ({supply.Identity.Firmware})");
+Console.WriteLine($"Output enabled: {supply.ReadOutputEnabled()}");
+Console.WriteLine($"Set: {settings.VoltageSetpoint} V, {settings.CurrentSetpoint} A");
+Console.WriteLine($"Measured: {measured.Volts} V, {measured.Amps} A, {measured.Watts} W");
+```
+
+`Open` checks the manufacturer and model with `*IDN?`. Measurements are read
+sequentially. `ReadSettings()` also returns the overvoltage and overcurrent
+protection thresholds.
+
+## Control the output
+
+- `SetVoltage(decimal volts)` accepts 0 to 30 V in steps of 0.01 V.
+- `SetCurrent(decimal amps)` accepts 0 to 10 A in steps of 0.001 A.
+- `SetOutputEnabled(bool enabled)` switches the output on or off.
+
+Each write reads back the setting. Changes take effect immediately when the
+output is on. **Disposing the connection leaves the output unchanged.**
+If a write fails, the device may already have applied it. Check the output
+at the device before proceeding. Reopen the connection after a communication
+error or timeout.
 
 ## Build and run
 
