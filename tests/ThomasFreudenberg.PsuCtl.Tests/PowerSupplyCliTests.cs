@@ -1,4 +1,5 @@
 using System.Globalization;
+using Spectre.Console;
 using ThomasFreudenberg.PsuCtl.Cli;
 using TUnit.Assertions.Enums;
 
@@ -138,7 +139,81 @@ public sealed class PowerSupplyCliTests
         await Assert.That(result.Error).Contains("Change unconfirmed");
     }
 
-    private static (int Code, string Output, string Error) Run(string[] args, ScriptedPort? port = null, string culture = "en-US")
+    [Test]
+    [Arguments("ON", "● OUTPUT ON")]
+    [Arguments("OFF", "○ OUTPUT OFF")]
+    public async Task TerminalStatusShowsTheOutputAndKeepsDeviceTextLiteral(string state, string expected)
+    {
+        var port = new ScriptedPort("KIPRIM,DC310S,[red]TEST[/],FV:V5.1.0", state,
+            "5.000", "1.000", "32.000", "10.200", "4.990", "0.100", "0.499");
+        var result = Run(["status", _portName], port, width: 60);
+        await Assert.That(result.Code).IsEqualTo(0);
+        await Assert.That(result.Error).IsEmpty();
+        foreach (var value in new[] { "\u001b[", "⚡ KIPRIM DC310S", _portName, expected, "Measured", "Setpoint",
+            "Protection", "Voltage", "4.990 V", "5.00 V", "32.000 V OVP", "Current", "0.100 A", "1.000 A",
+            "10.200 A OCP", "Power", "0.499 W", "[red]TEST[/]", "V5.1.0" })
+            await Assert.That(result.Output).Contains(value);
+    }
+
+    [Test]
+    public async Task TerminalMeasurementsKeepTheLocalDecimalSeparator()
+    {
+        var port = new ScriptedPort(_identity, "3.300", "0.100", "0.330");
+        var result = Run(["measure", _portName], port, "de-DE", width: 80);
+        await Assert.That(result.Code).IsEqualTo(0);
+        foreach (var value in new[] { "\u001b[", "3,300 V", "0,100 A", "0,330 W", "│" })
+            await Assert.That(result.Output).Contains(value);
+    }
+
+    [Test]
+    public async Task NarrowTerminalKeepsThePlainStatusFormat()
+    {
+        static ScriptedPort Supply() => new(_identity, "OFF", "5", "1", "32", "10", "0", "0", "0");
+        var redirected = Run(["status", _portName], Supply());
+        var narrow = Run(["status", _portName], Supply(), width: 59);
+        await Assert.That(narrow.Code).IsEqualTo(0);
+        await Assert.That(narrow.Output).IsEqualTo(redirected.Output);
+        await Assert.That(narrow.Output).DoesNotContain("\u001b");
+    }
+
+    [Test]
+    public async Task TerminalConfirmsOnlyVerifiedChangesAndSendsErrorsToStandardError()
+    {
+        var confirmed = Run(["output", _portName, "off"], new ScriptedPort(_identity, "OFF"), width: 80);
+        await Assert.That(confirmed.Code).IsEqualTo(0);
+        await Assert.That(confirmed.Output).Contains("✓");
+        await Assert.That(confirmed.Output).Contains("Output is off.");
+        await Assert.That(confirmed.Error).IsEmpty();
+
+        var failed = Run(["output", _portName, "off"], new ScriptedPort(_identity, "ON"), width: 80);
+        await Assert.That(failed.Code).IsEqualTo(1);
+        await Assert.That(failed.Output).IsEmpty();
+        await Assert.That(failed.Error).Contains("✗");
+        await Assert.That(failed.Error).Contains("Change unconfirmed");
+
+        var invalid = Run(["set-current", _portName, "[red]"], width: 80);
+        await Assert.That(invalid.Code).IsEqualTo(2);
+        await Assert.That(invalid.Output).IsEmpty();
+        await Assert.That(invalid.Error).Contains("[red]");
+    }
+
+    private static CliOutput CreateOutput(TextWriter writer, int? width)
+    {
+        if (width is null)
+            return CliOutput.Create(writer);
+
+        var console = AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(writer),
+            Ansi = AnsiSupport.Yes,
+            ColorSystem = ColorSystemSupport.TrueColor
+        });
+        console.Profile.Width = width.Value;
+        return new CliOutput(console);
+    }
+
+    private static (int Code, string Output, string Error) Run(string[] args, ScriptedPort? port = null,
+        string culture = "en-US", int? width = null)
     {
         var original = CultureInfo.CurrentCulture;
         try
@@ -146,7 +221,7 @@ public sealed class PowerSupplyCliTests
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
             using var output = new StringWriter();
             using var error = new StringWriter();
-            var code = PowerSupplyCli.Run(args, output, error, () => [_portName],
+            var code = PowerSupplyCli.Run(args, CreateOutput(output, width), CreateOutput(error, width), () => [_portName],
                 name => name == _portName && port != null ? new Dc310s(port) : throw new Exception($"Unexpected port access: {name}"));
             return (code, output.ToString(), error.ToString());
         }

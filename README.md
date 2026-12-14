@@ -20,6 +20,12 @@ psuctl measure COM3
 and protection limits. `measure` reads voltage, current and power once.
 Both commands leave the output and setpoints unchanged.
 
+On a color terminal, `status` shows readings, setpoints and protection
+limits side by side. The same colors identify voltage, current and power
+in `measure`. Set `NO_COLOR=1` for plain text. Redirected streams, terminals
+narrower than 60 columns and terminals without ANSI or Unicode support
+use plain text automatically. `ports` always prints one port per line.
+
 | Command | Effect |
 | --- | --- |
 | `psuctl set-voltage COM3 3.30` | Set the voltage to 3.30 V |

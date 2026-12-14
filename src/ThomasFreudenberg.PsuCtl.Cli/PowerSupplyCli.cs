@@ -5,14 +5,14 @@ namespace ThomasFreudenberg.PsuCtl.Cli;
 
 internal static class PowerSupplyCli
 {
-    public static int Run(string[] args, TextWriter output, TextWriter error,
+    public static int Run(string[] args, CliOutput output, CliOutput error,
         Func<string[]> getPortNames, Func<string, Dc310s> open)
     {
         var ports = new Command("ports", "List serial ports without opening them.");
         ports.SetAction(_ =>
         {
             foreach (var name in ListPorts(getPortNames(), OperatingSystem.IsMacOS()))
-                output.WriteLine(name);
+                output.Writer.WriteLine(name);
         });
 
         var port = new Argument<string>("port") { Description = "Serial port listed by 'psuctl ports'." };
@@ -27,14 +27,15 @@ internal static class PowerSupplyCli
         {
             var name = result.GetRequiredValue(port);
             using var supply = open(name);
-            WriteStatus(output, name, supply);
+            output.WriteStatus(name, supply.Identity, supply.ReadOutputEnabled(),
+                supply.ReadSettings(), supply.ReadMeasurements());
         });
 
         var measure = new Command("measure", "Read voltage, current and power once.") { port };
         measure.SetAction(result =>
         {
             using var supply = open(result.GetRequiredValue(port));
-            output.WriteLine(FormatMeasurements(supply.ReadMeasurements()));
+            output.WriteMeasurements(supply.ReadMeasurements());
         });
 
         var volts = Setpoint("volts", 30, 0.01m);
@@ -70,7 +71,7 @@ internal static class PowerSupplyCli
         if (parsed.Errors.Count > 0)
         {
             foreach (var problem in parsed.Errors)
-                error.WriteLine($"psuctl: {problem.Message}");
+                error.WriteError($"psuctl: {problem.Message}");
             return 2;
         }
 
@@ -79,17 +80,17 @@ internal static class PowerSupplyCli
         {
             return parsed.Invoke(new InvocationConfiguration
             {
-                Output = output,
-                Error = error,
+                Output = output.Writer,
+                Error = error.Writer,
                 EnableDefaultExceptionHandler = false
             });
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or TimeoutException
             or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
-            error.WriteLine($"psuctl: {ex.Message}");
+            error.WriteError($"psuctl: {ex.Message}");
             if (changePending)
-                error.WriteLine("Change unconfirmed. Check the settings and output on the device.");
+                error.WriteError("Change unconfirmed. Check the settings and output on the device.");
             return 1;
         }
 
@@ -99,31 +100,13 @@ internal static class PowerSupplyCli
             changePending = true;
             apply(supply);
             changePending = false;
-            output.WriteLine(confirmation);
+            output.WriteConfirmation(confirmation);
         }
     }
 
     internal static IEnumerable<string> ListPorts(string[] names, bool macOS) =>
         names.Where(name => !macOS || name.StartsWith("/dev/cu.", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal);
-
-    private static void WriteStatus(TextWriter output, string port, Dc310s supply)
-    {
-        var id = supply.Identity;
-        var enabled = supply.ReadOutputEnabled();
-        var settings = supply.ReadSettings();
-        var readings = supply.ReadMeasurements();
-        output.WriteLine($"{id.Manufacturer} {id.Model}   {port}");
-        output.WriteLine($"Serial      {id.SerialNumber}");
-        output.WriteLine($"Firmware    {id.Firmware}");
-        output.WriteLine($"Output      {(enabled ? "on" : "off")}");
-        output.WriteLine($"Setpoints   {settings.VoltageSetpoint:F2} V   {settings.CurrentSetpoint:F3} A");
-        output.WriteLine($"Measured    {FormatMeasurements(readings)}");
-        output.WriteLine($"Protection  {settings.OvervoltageProtection:F3} V (OVP)   {settings.OvercurrentProtection:F3} A (OCP)");
-    }
-
-    private static string FormatMeasurements(Measurements readings) =>
-        $"{readings.Volts:F3} V   {readings.Amps:F3} A   {readings.Watts:F3} W";
 
     private static Argument<decimal> Setpoint(string name, decimal maximum, decimal step) => new(name)
     {
