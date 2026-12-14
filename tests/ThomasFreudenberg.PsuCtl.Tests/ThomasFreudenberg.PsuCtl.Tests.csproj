@@ -7,5 +7,6 @@
   <ItemGroup>
     <PackageReference Include="TUnit" />
     <ProjectReference Include="../../src/ThomasFreudenberg.PsuCtl/ThomasFreudenberg.PsuCtl.csproj" />
+    <ProjectReference Include="../../src/ThomasFreudenberg.PsuCtl.Cli/ThomasFreudenberg.PsuCtl.Cli.csproj" />
   </ItemGroup>
 </Project>
