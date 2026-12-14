@@ -5,11 +5,14 @@
     <AssemblyName>psuctl</AssemblyName>
     <RootNamespace>ThomasFreudenberg.PsuCtl.Cli</RootNamespace>
     <PublishAot>true</PublishAot>
+    <!-- The tests also see the library's internal GitVersionInformation class. -->
+    <UseProjectNamespaceForGitVersionInformation>true</UseProjectNamespaceForGitVersionInformation>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="GitVersion.MsBuild" PrivateAssets="all" />
     <PackageReference Include="System.CommandLine" />
     <ProjectReference Include="../ThomasFreudenberg.PsuCtl/ThomasFreudenberg.PsuCtl.csproj" />
+    <InternalsVisibleTo Include="ThomasFreudenberg.PsuCtl.Tests" />
   </ItemGroup>
 </Project>

@@ -1,14 +1,45 @@
 # PsuCtl
 
 PsuCtl is a .NET library and command-line tool for programmable bench power supplies.
-The library communicates with the Kiprim DC310S over USB serial.
+Both communicate with the Kiprim DC310S over USB serial.
 
-## Read a DC310S
+## Command line
 
-Connect the rear USB port and pass the serial port name to your application,
-for example `/dev/cu.usbserial-21120` on macOS, `COM3` on Windows or
-`/dev/ttyUSB0` on Linux. Use `System.IO.Ports.SerialPort.GetPortNames()`
-to list ports. This example leaves the output and setpoints unchanged.
+Connect the rear USB port and run `psuctl ports`. This lists serial ports
+without opening them. On macOS it shows only `/dev/cu.*` names. Replace
+`COM3` below with your port, such as `/dev/cu.usbserial-21120` on macOS or
+`/dev/ttyUSB0` on Linux.
+
+```sh
+psuctl ports
+psuctl status COM3
+psuctl measure COM3
+```
+
+`status` shows the device identity, output state, setpoints, measured values
+and protection limits. `measure` reads voltage, current and power once.
+Both commands leave the output and setpoints unchanged.
+
+| Command | Effect |
+| --- | --- |
+| `psuctl set-voltage COM3 3.30` | Set the voltage to 3.30 V |
+| `psuctl set-current COM3 0.125` | Set the current limit to 125 mA |
+| `psuctl output COM3 on` | Enable the output with the existing setpoints |
+| `psuctl output COM3 off` | Disable the output |
+
+Use your system's decimal separator, for example `3,30` on a German system.
+Omit thousands separators. **Changes take effect immediately when the output
+is on.** Each command verifies the write by reading the setting back.
+If verification fails, check the device before retrying.
+
+Run `psuctl --help` or `psuctl set-voltage --help` for details. The CLI
+returns `0` on success, `1` for device or communication errors and `2` for
+invalid arguments. Diagnostics go to standard error.
+
+## .NET library
+
+Use `System.IO.Ports.SerialPort.GetPortNames()` to list ports. Pass the
+selected port name to `Dc310s.Open`.
 
 ```csharp
 using ThomasFreudenberg.PsuCtl;
@@ -26,7 +57,7 @@ Console.WriteLine($"Measured: {measured.Volts} V, {measured.Amps} A, {measured.W
 sequentially. `ReadSettings()` also returns the overvoltage and overcurrent
 protection thresholds.
 
-## Control the output
+### Control the output
 
 - `SetVoltage(decimal volts)` accepts 0 to 30 V in steps of 0.01 V.
 - `SetCurrent(decimal amps)` accepts 0 to 10 A in steps of 0.001 A.
@@ -49,9 +80,10 @@ from tags such as `v0.1-preview.1` and `v0.1`. The next commit on `main` after
 dotnet build
 dotnet test
 dotnet run --project src/ThomasFreudenberg.PsuCtl.Cli -- --help
+dotnet run --project src/ThomasFreudenberg.PsuCtl.Cli -- ports
 ```
 
-The library targets .NET 10. The CLI currently provides `--help` and `--version`.
+The library targets .NET 10 and the CLI targets .NET 11.
 To build a native executable for your platform, install the
 [Native AOT prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
 and run the following command.

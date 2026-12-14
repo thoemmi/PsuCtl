@@ -1,4 +1,8 @@
-using System.CommandLine;
+using System.Globalization;
+using System.IO.Ports;
+using ThomasFreudenberg.PsuCtl;
+using ThomasFreudenberg.PsuCtl.Cli;
 
-var root = new RootCommand("Control a programmable bench power supply.");
-return root.Parse(args.Length == 0 ? ["--help"] : args).Invoke();
+// Keep help and diagnostics in English while respecting the user's number format.
+CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+return PowerSupplyCli.Run(args, Console.Out, Console.Error, SerialPort.GetPortNames, Dc310s.Open);
