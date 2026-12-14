@@ -33,6 +33,7 @@ public sealed class Dc310sTests
     [Arguments("KIPRIM,DC310S")]
     [Arguments("KIPRIM,DC310S,,FV:V5.1.0")]
     [Arguments("KIPRIM,DC310S,TEST123,FV:")]
+    [Arguments("KIPRIM,DC310S,TEST123,FV:V5.1.0,extra")]
     [Arguments("ERR")]
     public async Task RejectsUnknownOrIncompleteIdentityAndClosesPort(string reply)
     {
@@ -97,6 +98,7 @@ public sealed class Dc310sTests
 
     [Test]
     [Arguments("ON", "OFF")]
+    [Arguments(" on\r", "Off\r")]
     [Arguments("1", "0")]
     public async Task ChecksTheOutputAfterEachChange(string on, string off)
     {
@@ -174,6 +176,57 @@ public sealed class Dc310sTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ConcurrentWriteOrDisposeWaitsForAllThreeMeasurements(bool dispose)
+    {
+        var timeout = TimeSpan.FromSeconds(5);
+        var firstQuery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var competingCallStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var port = new ScriptedPort(_identity, "4.990", "0.100", "0.499", "5.000")
+        {
+            CommandWritten = command =>
+            {
+                if (command != "MEASure:VOLTage?")
+                    return;
+
+                firstQuery.SetResult();
+                if (!resume.Wait(timeout))
+                    throw new TimeoutException("The test did not release the first measurement.");
+            }
+        };
+        using var supply = new Dc310s(port);
+        var measurement = Task.Run(supply.ReadMeasurements);
+        Task competingCall;
+        try
+        {
+            await firstQuery.Task.WaitAsync(timeout);
+            competingCall = Task.Run(() =>
+            {
+                competingCallStarted.SetResult();
+                if (dispose)
+                    supply.Dispose();
+                else
+                    supply.SetVoltage(5m);
+            });
+            await competingCallStarted.Task.WaitAsync(timeout);
+            await Assert.That(() => competingCall.WaitAsync(TimeSpan.FromMilliseconds(100))).Throws<TimeoutException>();
+        }
+        finally
+        {
+            resume.Set();
+        }
+
+        await Task.WhenAll(measurement, competingCall).WaitAsync(timeout);
+        await Assert.That(await measurement).IsEqualTo(new Measurements(4.99m, 0.1m, 0.499m));
+        string[] expected = dispose ? ["dispose"] : ["VOLTage 5.000", "VOLTage?"];
+        await Assert.That(port.Commands).IsEquivalentTo([
+            "open", "*IDN?", "MEASure:VOLTage?", "MEASure:CURRent?", "MEASure:POWer?", .. expected
+        ], CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task DisposingTwiceClosesOnlyOnceAndPreventsFurtherWrites()
     {
         var port = new ScriptedPort(_identity);
@@ -188,11 +241,18 @@ public sealed class Dc310sTests
     {
         private readonly Queue<string?> _replies = new(replies);
         public List<string> Commands { get; } = [];
+        public Action<string>? CommandWritten { get; init; }
 
         public void Open() => Commands.Add("open");
         public void Close() => Commands.Add("close");
-        public void WriteLine(string command) => Commands.Add(command);
-        public string ReadLine() => _replies.Dequeue() ?? throw new TimeoutException();
+        public void WriteLine(ReadOnlySpan<char> command)
+        {
+            var text = command.ToString();
+            Commands.Add(text);
+            CommandWritten?.Invoke(text);
+        }
+
+        public ReadOnlySpan<char> ReadLine() => _replies.Dequeue() ?? throw new TimeoutException();
         public void Dispose() => Commands.Add("dispose");
     }
 }
