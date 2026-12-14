@@ -7,7 +7,7 @@ public sealed class VersionTests
     [Test]
     public async Task LibraryUsesGitVersionWithoutAppendingTheCommitTwice()
     {
-        var library = System.Reflection.Assembly.Load("ThomasFreudenberg.PsuCtl");
+        var library = typeof(Dc310s).Assembly;
         var version = library.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
 
         await Assert.That(version?.InformationalVersion).IsEqualTo(GitVersionInformation.InformationalVersion);
