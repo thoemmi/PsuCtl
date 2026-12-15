@@ -1,129 +1,121 @@
-using System.CommandLine;
 using System.Globalization;
+using System.IO.Ports;
+using ConsoleAppFramework;
 
 namespace ThomasFreudenberg.PsuCtl.Cli;
 
-internal static class PowerSupplyCli
+internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<string, Dc310s> open)
 {
-    public static int Run(string[] args, CliOutput output, CliOutput error,
-        Func<string[]> getPortNames, Func<string, Dc310s> open)
-    {
-        var ports = new Command("ports", "List serial ports without opening them.");
-        ports.SetAction(_ =>
-        {
-            foreach (var name in ListPorts(getPortNames(), OperatingSystem.IsMacOS()))
-                output.Writer.WriteLine(name);
-        });
-
-        var port = new Argument<string>("port") { Description = "Serial port listed by 'psuctl ports'." };
-        port.Validators.Add(result =>
-        {
-            if (string.IsNullOrWhiteSpace(result.Tokens.Single().Value))
-                result.AddError("Specify a serial port.");
-        });
-
-        var status = new Command("status", "Show device details, output, setpoints, readings and protection limits.") { port };
-        status.SetAction(result =>
-        {
-            var name = result.GetRequiredValue(port);
-            using var supply = open(name);
-            output.WriteStatus(name, supply.Identity, supply.ReadOutputEnabled(),
-                supply.ReadSettings(), supply.ReadMeasurements());
-        });
-
-        var measure = new Command("measure", "Read voltage, current and power once.") { port };
-        measure.SetAction(result =>
-        {
-            using var supply = open(result.GetRequiredValue(port));
-            output.WriteMeasurements(supply.ReadMeasurements());
-        });
-
-        var volts = Setpoint("volts", 30, 0.01m);
-        var voltage = new Command("set-voltage", "Set and verify the voltage in volts.") { port, volts };
-        voltage.SetAction(result =>
-        {
-            var value = result.GetRequiredValue(volts);
-            Change(result, supply => supply.SetVoltage(value), $"Voltage set to {value:F2} V.");
-        });
-
-        var amps = Setpoint("amps", 10, 0.001m);
-        var current = new Command("set-current", "Set and verify the current limit in amperes.") { port, amps };
-        current.SetAction(result =>
-        {
-            var value = result.GetRequiredValue(amps);
-            Change(result, supply => supply.SetCurrent(value), $"Current limit set to {value:F3} A.");
-        });
-
-        var state = new Argument<string>("state") { Description = "Requested output state." };
-        state.AcceptOnlyFromAmong(StringComparer.OrdinalIgnoreCase, "on", "off");
-        var setOutput = new Command("output", "Switch the output on or off and verify its state.") { port, state };
-        setOutput.SetAction(result =>
-        {
-            var enabled = result.GetRequiredValue(state).Equals("on", StringComparison.OrdinalIgnoreCase);
-            Change(result, supply => supply.SetOutputEnabled(enabled), enabled ? "Output is on." : "Output is off.");
-        });
-
-        var root = new RootCommand("Read and control a Kiprim DC310S over USB serial.")
-        {
-            ports, status, measure, voltage, current, setOutput
-        };
-        var parsed = root.Parse(args.Length == 0 ? ["--help"] : args);
-        if (parsed.Errors.Count > 0)
-        {
-            foreach (var problem in parsed.Errors)
-                error.WriteError($"psuctl: {problem.Message}");
-            return 2;
-        }
-
-        var changePending = false;
-        try
-        {
-            return parsed.Invoke(new InvocationConfiguration
-            {
-                Output = output.Writer,
-                Error = error.Writer,
-                EnableDefaultExceptionHandler = false
-            });
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or TimeoutException
-            or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-        {
-            error.WriteError($"psuctl: {ex.Message}");
-            if (changePending)
-                error.WriteError("Change unconfirmed. Check the settings and output on the device.");
-            return 1;
-        }
-
-        void Change(ParseResult result, Action<Dc310s> apply, string confirmation)
-        {
-            using var supply = open(result.GetRequiredValue(port));
-            changePending = true;
-            apply(supply);
-            changePending = false;
-            output.WriteConfirmation(confirmation);
-        }
-    }
-
     internal static IEnumerable<string> ListPorts(string[] names, bool macOS) =>
         names.Where(name => !macOS || name.StartsWith("/dev/cu.", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal);
 
-    private static Argument<decimal> Setpoint(string name, decimal maximum, decimal step) => new(name)
+    /// <summary>List serial ports without opening them.</summary>
+    public int Ports(ConsoleAppContext context)
     {
-        Description = $"From 0 to {maximum} in steps of {step}.",
-        CustomParser = result =>
-        {
-            var input = result.Tokens.Single().Value;
-            // Check the original digits before decimal.TryParse can round long inputs.
-            var separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
-            var point = input.IndexOf(separator, StringComparison.Ordinal);
-            var precision = point < 0 ? 0 : input.AsSpan(point + separator.Length).TrimEnd('0').Length;
-            if (decimal.TryParse(input, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
-                CultureInfo.CurrentCulture, out var value) && value >= 0 && value <= maximum && precision <= step.Scale)
-                return value;
+        if (!context.CommandArguments.IsEmpty)
+            return UsageError("The ports command takes no arguments.");
 
-            result.AddError($"Invalid value '{input}' for <{name}>. Use 0 to {maximum} in steps of {step}.");
-            return 0m;
+        try
+        {
+            foreach (var name in ListPorts(SerialPort.GetPortNames(), OperatingSystem.IsMacOS()))
+                output.Writer.WriteLine(name);
+            return 0;
         }
-    };
+        catch (Exception ex) when (IsDeviceError(ex))
+        {
+            return DeviceError(ex);
+        }
+    }
+
+    /// <summary>Show device details, output, setpoints, readings and protection limits.</summary>
+    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
+    public int Status([Argument] string port) => WithDevice(port, supply =>
+        output.WriteStatus(port, supply.Identity, supply.ReadOutputEnabled(),
+            supply.ReadSettings(), supply.ReadMeasurements()));
+
+    /// <summary>Read voltage, current and power once.</summary>
+    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
+    public int Measure([Argument] string port) => WithDevice(port, supply =>
+        output.WriteMeasurements(supply.ReadMeasurements()));
+
+    /// <summary>Set and verify the voltage in volts.</summary>
+    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
+    /// <param name="volts">Voltage in volts, from 0 to 30 V in steps of 10 mV.</param>
+    public int SetVoltage([Argument] string port, [Argument] string volts)
+    {
+        if (!TrySetpoint(volts, 30, 0.01m, out var value))
+            return UsageError($"Invalid value '{volts}' for <volts>. Use 0 to 30 in steps of {0.01m}.");
+        return WithDevice(port, supply => supply.SetVoltage(value), $"Voltage set to {value:F2} V.");
+    }
+
+    /// <summary>Set and verify the current limit in amperes.</summary>
+    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
+    /// <param name="amps">Current limit in amperes, from 0 to 10 A in steps of 1 mA.</param>
+    public int SetCurrent([Argument] string port, [Argument] string amps)
+    {
+        if (!TrySetpoint(amps, 10, 0.001m, out var value))
+            return UsageError($"Invalid value '{amps}' for <amps>. Use 0 to 10 in steps of {0.001m}.");
+        return WithDevice(port, supply => supply.SetCurrent(value), $"Current limit set to {value:F3} A.");
+    }
+
+    /// <summary>Switch the output on or off and verify its state.</summary>
+    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
+    /// <param name="state">Requested output state (on or off).</param>
+    public int Output([Argument] string port, [Argument] string state)
+    {
+        var enabled = state.Equals("on", StringComparison.OrdinalIgnoreCase);
+        if (!enabled && !state.Equals("off", StringComparison.OrdinalIgnoreCase))
+            return UsageError("Specify on or off.");
+        return WithDevice(port, supply => supply.SetOutputEnabled(enabled), enabled ? "Output is on." : "Output is off.");
+    }
+
+    private int WithDevice(string port, Action<Dc310s> action, string? confirmation = null)
+    {
+        if (string.IsNullOrWhiteSpace(port) || port.StartsWith('-'))
+            return UsageError("Specify a serial port.");
+
+        var changePending = false;
+        try
+        {
+            using var supply = open(port);
+            changePending = confirmation != null;
+            action(supply);
+            changePending = false;
+            if (confirmation != null)
+                output.WriteConfirmation(confirmation);
+            return 0;
+        }
+        catch (Exception ex) when (IsDeviceError(ex))
+        {
+            return DeviceError(ex, changePending);
+        }
+    }
+
+    public int UsageError(string message)
+    {
+        error.WriteError($"psuctl: {message}");
+        return 2;
+    }
+
+    private static bool IsDeviceError(Exception ex) => ex is IOException or InvalidDataException or TimeoutException
+        or UnauthorizedAccessException or InvalidOperationException or ArgumentException;
+
+    private int DeviceError(Exception ex, bool changePending = false)
+    {
+        error.WriteError($"psuctl: {ex.Message}");
+        if (changePending)
+            error.WriteError("Change unconfirmed. Check the settings and output on the device.");
+        return 1;
+    }
+
+    private static bool TrySetpoint(string input, decimal maximum, decimal step, out decimal value)
+    {
+        // Check the original digits before decimal.TryParse can round long inputs.
+        var separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
+        var point = input.IndexOf(separator, StringComparison.Ordinal);
+        var precision = point < 0 ? 0 : input.AsSpan(point + separator.Length).TrimEnd('0').Length;
+        return decimal.TryParse(input, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+            CultureInfo.CurrentCulture, out value) && value >= 0 && value <= maximum && precision <= step.Scale;
+    }
 }
