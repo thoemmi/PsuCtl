@@ -1,4 +1,4 @@
-# PsuCtl
+# <img src="assets/psuctl.svg" width="64" height="64" align="middle" alt=""> PsuCtl
 
 PsuCtl is a .NET library and command-line tool for programmable bench power supplies.
 Both communicate with the Kiprim DC310S over USB serial.
