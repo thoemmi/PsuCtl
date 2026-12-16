@@ -7,6 +7,7 @@
     <Description>Control a Kiprim DC310S bench power supply over USB serial. Set the voltage and current limit, switch the output and read measurements.</Description>
     <PackageTags>bench-power-supply;dc310s;kiprim;scpi;serial;usb</PackageTags>
     <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <PackageIcon>psuctl.png</PackageIcon>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
@@ -14,6 +15,7 @@
     <PackageReference Include="GitVersion.MsBuild" PrivateAssets="all" />
     <PackageReference Include="System.IO.Ports" />
     <InternalsVisibleTo Include="ThomasFreudenberg.PsuCtl.Tests" />
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../assets/psuctl.png" Pack="true" PackagePath="/" />
+    <None Update="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>
