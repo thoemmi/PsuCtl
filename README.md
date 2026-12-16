@@ -44,6 +44,13 @@ invalid arguments. Diagnostics go to standard error.
 
 ## .NET library
 
+Install the library in a .NET 10 or later project. Add `--prerelease` to
+include preview versions.
+
+```sh
+dotnet package add ThomasFreudenberg.PsuCtl
+```
+
 Use `System.IO.Ports.SerialPort.GetPortNames()` to list ports. Pass the
 selected port name to `Dc310s.Open`.
 
@@ -77,10 +84,10 @@ error or timeout.
 
 ## Build and run
 
-Use the .NET 11 SDK and a full Git clone. GitVersion derives release versions
-from tags such as `v0.1-preview.1` and `v0.1`. The next commit on `main` after
-`v0.1` starts `0.2-preview.1`. NuGet packages keep the patch component at zero
-(`0.2.0-preview.1`).
+Use the .NET 11 SDK and a full Git clone. GitVersion derives versions from
+tags and commit history. A new tag such as `v0.1` automatically publishes
+`0.1.0` to NuGet. The next commit on `main` builds `0.2.0-preview.1`.
+Previews are published manually from `main` in GitHub Actions.
 
 ```sh
 dotnet build
