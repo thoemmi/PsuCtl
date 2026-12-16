@@ -87,7 +87,8 @@ error or timeout.
 Use the .NET 11 SDK and a full Git clone. GitVersion derives versions from
 tags and commit history. A new tag such as `v0.1` automatically publishes
 `0.1.0` to NuGet. The next commit on `main` builds `0.2.0-preview.1`.
-Previews are published manually from `main` in GitHub Actions.
+Manual runs from `main` in GitHub Actions stage previews while the repository
+is private and publish them directly when it is public.
 
 ```sh
 dotnet build

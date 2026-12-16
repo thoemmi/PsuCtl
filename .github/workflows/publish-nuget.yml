@@ -8,6 +8,9 @@ on:
 
 permissions: {}
 
+env:
+  PUBLISH_DIRECTLY: ${{ github.event_name == 'push' || github.event.repository.visibility == 'public' }}
+
 jobs:
   pack:
     if: >-
@@ -97,11 +100,17 @@ jobs:
         with:
           user: ${{ secrets.NUGET_USER }}
 
-      - name: Publish the library
+      - name: Upload the library to NuGet.org
         env:
           PACKAGE: ${{ needs.pack.outputs.package }}
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
-        run: dotnet nuget push "artifacts/$PACKAGE" --source https://api.nuget.org/v3/index.json
+        shell: bash
+        run: |
+          if [[ $PUBLISH_DIRECTLY == true ]]; then
+            dotnet nuget push "artifacts/$PACKAGE" --source https://api.nuget.org/v3/index.json
+          else
+            dotnet package stage push "artifacts/$PACKAGE" --source https://api.nuget.org/v3/index.json
+          fi
 
   release:
     needs: [pack, publish]
@@ -128,6 +137,9 @@ jobs:
             fi
           else
             flags=(--target "$GITHUB_SHA" --prerelease --latest=false)
+            if [[ $PUBLISH_DIRECTLY != true ]]; then
+              flags+=(--draft)
+            fi
           fi
 
           package="ThomasFreudenberg.PsuCtl"
