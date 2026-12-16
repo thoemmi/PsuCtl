@@ -4,7 +4,9 @@
     <IsAotCompatible>true</IsAotCompatible>
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <Description>USB serial control for programmable bench power supplies.</Description>
+    <Description>Control a Kiprim DC310S bench power supply over USB serial. Set the voltage and current limit, switch the output and read measurements.</Description>
+    <PackageTags>bench-power-supply;dc310s;kiprim;scpi;serial;usb</PackageTags>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
