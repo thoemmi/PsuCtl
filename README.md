@@ -5,6 +5,21 @@ Both communicate with the Kiprim DC310S over USB serial.
 
 ## Command line
 
+Download the archive for your system from [GitHub Releases](https://github.com/thoemmi/PsuCtl/releases).
+The native CLI runs without a separate .NET installation.
+
+| Platform | x64 | ARM64 |
+| --- | --- | --- |
+| Windows | `win-x64.zip` | `win-arm64.zip` |
+| macOS | `osx-x64.tar.gz` (Intel) | `osx-arm64.tar.gz` (Apple silicon) |
+| Linux (glibc and ICU) | `linux-x64.tar.gz` | `linux-arm64.tar.gz` |
+
+Each filename starts with the tool and release tag, for example
+`psuctl-v0.1-osx-arm64.tar.gz`. Verify the archive against the release's
+`SHA256SUMS`, extract it into its own directory and add that directory to
+your `PATH`. On macOS and Linux, keep the included `libSystem.IO.Ports.Native`
+library next to `psuctl`. Run `psuctl --version` to check the installation.
+
 Connect the rear USB port and run `psuctl ports`. This lists serial ports
 without opening them. On macOS it shows only `/dev/cu.*` names. Replace
 `COM3` below with your port, such as `/dev/cu.usbserial-21120` on macOS or
@@ -86,9 +101,11 @@ error or timeout.
 
 Use the .NET 11 SDK and a full Git clone. GitVersion derives versions from
 tags and commit history. A new tag such as `v0.1` automatically publishes
-`0.1.0` to NuGet. The next commit on `main` builds `0.2.0-preview.1`.
-Manual runs from `main` in GitHub Actions stage previews while the repository
-is private and publish them directly when it is public.
+`0.1.0` to NuGet and attaches the native CLI archives to the GitHub release.
+The next commit on `main` builds `0.2.0-preview.1`. Run **Publish release**
+manually from `main` to create a preview. While the repository is private,
+the workflow stages the NuGet package and creates a draft GitHub release
+with the CLI archives. In a public repository it publishes both directly.
 
 ```sh
 dotnet build
