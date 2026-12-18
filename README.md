@@ -15,9 +15,10 @@ The native CLI runs without a separate .NET installation.
 | Linux (glibc and ICU) | `linux-x64.tar.gz` | `linux-arm64.tar.gz` |
 
 Each filename starts with the tool and release tag, for example
-`psuctl-v0.1-osx-arm64.tar.gz`. Verify the archive against the release's
-`SHA256SUMS`, extract it into its own directory and add that directory to
-your `PATH`. On macOS and Linux, keep the included `libSystem.IO.Ports.Native`
+`psuctl-v0.1-osx-arm64.tar.gz`.
+
+Extract the archive into its own directory and add that directory to your
+`PATH`. On macOS and Linux, keep the included `libSystem.IO.Ports.Native`
 library next to `psuctl`. Run `psuctl --version` to check the installation.
 
 Connect the rear USB port and run `psuctl ports`. This lists serial ports
