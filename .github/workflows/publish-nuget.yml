@@ -147,7 +147,6 @@ jobs:
             psuctl-"$TAG"-win-{x64,arm64}.zip
             psuctl-"$TAG"-{osx,linux}-{x64,arm64}.tar.gz
           )
-          sha256sum "${archives[@]}" > SHA256SUMS
 
           if [[ $GITHUB_EVENT_NAME == push ]]; then
             flags=(--verify-tag --latest)
@@ -164,5 +163,5 @@ jobs:
           fi
 
           package="ThomasFreudenberg.PsuCtl"
-          gh release create "$TAG" "${archives[@]}" SHA256SUMS "${flags[@]}" --title "$TAG" --generate-notes \
+          gh release create "$TAG" "${archives[@]}" "${flags[@]}" --title "$TAG" --generate-notes \
             --notes "📦 [$package $VERSION](https://www.nuget.org/packages/$package/$VERSION)"
