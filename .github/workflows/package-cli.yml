@@ -1,0 +1,89 @@
+name: Package CLI
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/package-cli.yml
+      - .github/workflows/publish-nuget.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, rid: win-x64 }
+          - { os: windows-11-arm, rid: win-arm64 }
+          - { os: macos-26-intel, rid: osx-x64 }
+          - { os: macos-latest, rid: osx-arm64 }
+          - { os: ubuntu-24.04, rid: linux-x64 }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64 }
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # GitVersion needs the full history and tags.
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Publish native CLI
+        run: dotnet publish src/ThomasFreudenberg.PsuCtl.Cli -c Release -r ${{ matrix.rid }} -o artifacts/cli
+
+      - name: Package and test the extracted CLI
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+          RID: ${{ matrix.rid }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = $env:GitVersion_InformationalVersion.Split('+')[0]
+          if ($env:TAG -and $env:TAG -cne "v$version") {
+            throw "CLI version $version does not match release tag $env:TAG."
+          }
+
+          $archive = "artifacts/psuctl-v$version-$env:RID"
+          if ($IsWindows) {
+            Compress-Archive -Path artifacts/cli/psuctl.exe, LICENSE, README.md -DestinationPath "$archive.zip"
+            Expand-Archive -Path "$archive.zip" -DestinationPath artifacts/test
+            $cli = './artifacts/test/psuctl.exe'
+          } else {
+            $library = $IsMacOS ? 'libSystem.IO.Ports.Native.dylib' : 'libSystem.IO.Ports.Native.so'
+            tar -czf "$archive.tar.gz" LICENSE README.md -C artifacts/cli psuctl $library
+            New-Item -ItemType Directory -Path artifacts/test | Out-Null
+            tar -xzf "$archive.tar.gz" -C artifacts/test
+            $cli = './artifacts/test/psuctl'
+          }
+
+          if ((& $cli --version) -cne $version) {
+            throw "Expected psuctl --version to report $version."
+          }
+          & $cli ports
+
+          # Listing ports alone does not load the native serial library.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $errorText = & $cli measure "$PWD/artifacts/test/missing-port" 2>&1
+          if ($LASTEXITCODE -ne 1) {
+            throw "Expected a device error (exit 1), got $LASTEXITCODE. $errorText"
+          }
+          exit 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.rid }}
+          path: artifacts/psuctl-*
+          if-no-files-found: error
