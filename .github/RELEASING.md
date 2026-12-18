@@ -1,4 +1,4 @@
-# Publish the library to NuGet.org and GitHub
+# Publish PsuCtl to NuGet.org and GitHub
 
 ## One-time setup
 
@@ -9,7 +9,7 @@
    `NUGET_USER` to the NuGet.org profile name of the publishing user.
 3. On NuGet.org, create a [Trusted Publishing policy](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
    for the package owner. Use GitHub owner `thoemmi`, repository `PsuCtl`,
-   workflow file `publish-nuget.yml` and leave the environment empty.
+   workflow file `release.yml` and leave the environment empty.
    Restrict the policy to `ThomasFreudenberg.PsuCtl`. For private previews,
    select only **Stage packages**. Direct publication requires **Push new
    packages and package versions**. Check that the policy is active before
@@ -23,7 +23,7 @@ do not publish packages.
 
 ## Manual previews
 
-In GitHub Actions, open **Publish to NuGet**, select **Run workflow**, choose
+In GitHub Actions, open **Publish release**, select **Run workflow**, choose
 `main` and run the workflow. No tag or version input is required. GitVersion
 derives the preview number from the commit history, so the third commit after
 `v0.1` produces `0.2.0-preview.3` even if you skipped the first two previews.
@@ -37,8 +37,10 @@ previews directly. Stable tags always request direct publication.
 
 ## GitHub releases
 
-The [workflow](workflows/publish-nuget.yml) tests the selected commit, uploads
-`ThomasFreudenberg.PsuCtl` to NuGet.org and then creates a GitHub release.
+The [workflow](workflows/release.yml) tests the selected commit and
+builds six CLI archives and four Homebrew bottles before uploading
+`ThomasFreudenberg.PsuCtl` to NuGet.org. It attaches all ten files to the
+GitHub release.
 Each release includes generated notes and a link to the exact package version.
 The link only works after public NuGet publication.
 
@@ -50,3 +52,19 @@ The link only works after public NuGet publication.
 
 If only the GitHub release fails, rerun the `release` job in
 GitHub Actions. NuGet.org does not allow overwriting a published version.
+
+## Homebrew
+
+The [Homebrew workflow](workflows/package-homebrew.yml) builds each bottle from the
+checked-out source, installs it locally and runs `brew test`. Homebrew merges
+the four checksums into the `homebrew-formula` workflow artifact. Pull
+requests and previews exercise the packaging steps without updating the tap.
+
+After a stable GitHub release succeeds, `update-homebrew` commits the
+[formula](../HomebrewFormula/psuctl.rb) to `main` using the workflow token. It pins the
+tag and commit for source builds. The `--HEAD` option continues to track `main`.
+The token needs permission to update this file on `main`.
+
+If this step fails, the release is already published. Rerun only
+`update-homebrew` for a transient failure. If the formula changed since the
+tag, compare the artifact with `main` and reconcile the changes in a PR.
