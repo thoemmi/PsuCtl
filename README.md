@@ -23,25 +23,22 @@ psuctl --version
 brew upgrade psuctl
 ```
 
-### Prebuilt archives
+### Prebuilt archives (Windows and Linux)
 
 Download the archive for your system from [GitHub Releases](https://github.com/thoemmi/PsuCtl/releases).
 The native CLI runs without a separate .NET installation.
-On macOS, Gatekeeper may prevent `psuctl` from opening because the binaries
-lack Developer ID signing and notarization. We recommend installing with Homebrew.
 
 | Platform | x64 | ARM64 |
 | --- | --- | --- |
 | Windows | `win-x64.zip` | `win-arm64.zip` |
-| macOS | `osx-x64.tar.gz` (Intel) | `osx-arm64.tar.gz` (Apple silicon) |
 | Linux (glibc and ICU) | `linux-x64.tar.gz` | `linux-arm64.tar.gz` |
 
 Each filename starts with the tool and release tag, for example
-`psuctl-v0.1-osx-arm64.tar.gz`.
+`psuctl-v0.1-linux-arm64.tar.gz`.
 
 Extract the archive into its own directory and add that directory to your
-`PATH`. On macOS and Linux, keep the included `libSystem.IO.Ports.Native`
-library next to `psuctl`. Run `psuctl --version` to check the installation.
+`PATH`. On Linux, keep `libSystem.IO.Ports.Native.so` next to `psuctl`.
+Run `psuctl --version` to check the installation.
 
 ### Usage
 
