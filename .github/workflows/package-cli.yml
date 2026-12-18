@@ -10,7 +10,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/package-cli.yml
-      - .github/workflows/publish-nuget.yml
+      - .github/workflows/release.yml
 
 permissions:
   contents: read

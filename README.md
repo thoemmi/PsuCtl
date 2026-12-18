@@ -5,8 +5,30 @@ Both communicate with the Kiprim DC310S over USB serial.
 
 ## Command line
 
+### Homebrew (macOS and Linux)
+
+Add this repository as a tap once.
+
+```sh
+brew tap thoemmi/psuctl https://github.com/thoemmi/PsuCtl.git
+```
+
+Starting with the first stable release, Homebrew installs a prebuilt package
+(a bottle) on supported Apple Silicon, Intel Mac, Linux ARM64 and Linux x64
+systems. Bottles run without the .NET SDK.
+
+```sh
+brew install thoemmi/psuctl/psuctl
+psuctl --version
+brew upgrade psuctl
+```
+
+### Prebuilt archives
+
 Download the archive for your system from [GitHub Releases](https://github.com/thoemmi/PsuCtl/releases).
 The native CLI runs without a separate .NET installation.
+On macOS, Gatekeeper may prevent `psuctl` from opening because the binaries
+lack Developer ID signing and notarization. We recommend installing with Homebrew.
 
 | Platform | x64 | ARM64 |
 | --- | --- | --- |
@@ -20,6 +42,8 @@ Each filename starts with the tool and release tag, for example
 Extract the archive into its own directory and add that directory to your
 `PATH`. On macOS and Linux, keep the included `libSystem.IO.Ports.Native`
 library next to `psuctl`. Run `psuctl --version` to check the installation.
+
+### Usage
 
 Connect the rear USB port and run `psuctl ports`. This lists serial ports
 without opening them. On macOS it shows only `/dev/cu.*` names. Replace
