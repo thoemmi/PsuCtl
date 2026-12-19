@@ -5,6 +5,17 @@ Both communicate with the Kiprim DC310S over USB serial.
 
 ## Command line
 
+### WinGet (Windows)
+
+Once the first stable release is available in the WinGet catalog, install
+or update `psuctl` on x64 and ARM64 with these commands.
+
+```powershell
+winget install --id ThomasFreudenberg.PsuCtl --exact
+psuctl --version
+winget upgrade --id ThomasFreudenberg.PsuCtl --exact
+```
+
 ### Homebrew (macOS and Linux)
 
 Add this repository as a tap once.

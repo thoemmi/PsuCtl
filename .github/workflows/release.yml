@@ -134,6 +134,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+    outputs:
+      has-previous-release: ${{ steps.create.outputs.has-previous-release }}
 
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -143,6 +145,7 @@ jobs:
           path: artifacts
 
       - name: Create GitHub release
+        id: create
         working-directory: artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -165,6 +168,7 @@ jobs:
               --json tagName --jq '.[0].tagName // empty')
             if [[ -n $previous ]]; then
               flags+=(--notes-start-tag "$previous")
+              echo "has-previous-release=true" >> "$GITHUB_OUTPUT"
             fi
           else
             flags=(--target "$GITHUB_SHA" --prerelease --latest=false)
@@ -176,6 +180,39 @@ jobs:
           package="ThomasFreudenberg.PsuCtl"
           gh release create "$TAG" "${archives[@]}" "${flags[@]}" --title "$TAG" --generate-notes \
             --notes "📦 [$package $VERSION](https://www.nuget.org/packages/$package/$VERSION)"
+
+  submit-winget:
+    needs: release
+    if: >-
+      github.event_name == 'push' && github.event.repository.visibility == 'public' &&
+      github.repository == 'thoemmi/PsuCtl' && needs.release.outputs.has-previous-release == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Download and verify WinGetCreate
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe'
+          Invoke-WebRequest $url -OutFile wingetcreate.exe
+          if ((Get-FileHash wingetcreate.exe).Hash -ne '63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413') {
+              throw 'Unexpected WinGetCreate SHA-256.'
+          }
+
+      - name: Open a pull request in microsoft/winget-pkgs
+        shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+        run: |
+          if (!$env:WINGET_CREATE_GITHUB_TOKEN) {
+              throw 'Set WINGET_CREATE_GITHUB_TOKEN before updating WinGet.'
+          }
+          $tag = $env:GITHUB_REF_NAME
+          $releases = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases"
+          $archive = "$releases/download/$tag/psuctl-$tag-win"
+          ./wingetcreate.exe update ThomasFreudenberg.PsuCtl --version $tag.Substring(1) `
+              --urls "$archive-x64.zip|x64" "$archive-arm64.zip|arm64" `
+              --release-notes-url "$releases/tag/$tag" --submit --no-open
 
   update-homebrew:
     if: github.event_name == 'push'

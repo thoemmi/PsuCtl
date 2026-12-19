@@ -1,4 +1,4 @@
-# Publish PsuCtl to NuGet.org and GitHub
+# Release PsuCtl
 
 ## One-time setup
 
@@ -52,6 +52,28 @@ The link only works after public NuGet publication.
 
 If only the GitHub release fails, rerun the `release` job in
 GitHub Actions. NuGet.org does not allow overwriting a published version.
+
+## WinGet
+
+Submit the first stable release manually with
+[`wingetcreate new`](https://github.com/microsoft/winget-create/blob/main/doc/new.md)
+once the Windows ZIP files are public. Pass both download URLs (x64 and ARM64).
+Use `ThomasFreudenberg.PsuCtl` as the package ID and the tag without `v` as
+the version. For each ZIP, select `psuctl.exe` as a portable executable
+with the command alias `psuctl`.
+
+Once [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) accepts
+the first submission, set the Actions secret `WINGET_CREATE_GITHUB_TOKEN`
+to a [classic GitHub token](https://github.com/microsoft/winget-create/blob/main/doc/token.md)
+with the `public_repo` scope before tagging the next stable release.
+
+For each subsequent stable release in the public `thoemmi/PsuCtl` repository,
+`submit-winget` runs `wingetcreate update --submit` after the GitHub release
+is live. It opens a pull request for both architectures. Previews and
+private releases skip this step.
+
+If submission fails, check for an existing pull request for that version
+before rerunning only `submit-winget`. The GitHub release is already live.
 
 ## Homebrew
 
