@@ -215,37 +215,44 @@ jobs:
               --release-notes-url "$releases/tag/$tag" --submit --no-open
 
   update-homebrew:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.repository == 'thoemmi/PsuCtl'
     needs: [pack, release]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: write
+    permissions: {}
 
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: homebrew-formula
 
-      - name: Update the stable formula on main
+      - name: Publish the formula to thoemmi/homebrew-tap
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ needs.pack.outputs.tag }}
         shell: bash
         run: |
-          endpoint="repos/$GITHUB_REPOSITORY/contents/HomebrewFormula/psuctl.rb"
-          current=$(gh api "$endpoint?ref=main" --jq .sha)
+          : "${GH_TOKEN:?Set HOMEBREW_TAP_TOKEN to update the Homebrew tap.}"
+          tap=repos/thoemmi/homebrew-tap
+          # The first release creates the formula. Later updates require its current blob SHA.
+          current=$(gh api "$tap/git/trees/main?recursive=1" --jq '.tree[] | select(.path == "Formula/psuctl.rb") | .sha')
           if [[ $current == "$(git hash-object psuctl.rb)" ]]; then
             echo "The formula is already up to date."
             exit 0
           fi
 
-          # Only replace the formula we built. Unrelated commits on main are fine.
-          expected=$(gh api "$endpoint?ref=$GITHUB_SHA" --jq .sha)
-          if [[ $current != "$expected" ]]; then
-            echo "::error::The formula changed on main since $TAG. Review the homebrew-formula artifact."
-            exit 1
+          sha_arg=()
+          if [[ -n $current ]]; then
+            previous=$(gh api "$tap/git/blobs/$current" -H 'Accept: application/vnd.github.raw+json' |
+              sed -nE 's/.*tag: "(v[0-9]+\.[0-9]+)".*/\1/p')
+            # A rerun must never overwrite a newer release or change an existing version.
+            if [[ -z $previous ]] || ! printf '%s\n' "$previous" "$TAG" | sort -V -u -C; then
+              echo "::error::Cannot update the tap from '$previous' to $TAG. Check Formula/psuctl.rb."
+              exit 1
+            fi
+            sha_arg=(-f sha="$current")
           fi
-          gh api --method PUT "$endpoint" -f branch=main -f sha="$expected" \
-            -f message="Update the Homebrew formula to $TAG" \
-            -f content="$(base64 -w0 psuctl.rb)" --jq .commit.html_url
+
+          content=$(base64 < psuctl.rb | tr -d '\n')
+          gh api --method PUT "$tap/contents/Formula/psuctl.rb" -f branch=main "${sha_arg[@]}" \
+            -f message="Update psuctl to $TAG" -f content="$content" --jq .commit.html_url

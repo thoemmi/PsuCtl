@@ -14,6 +14,9 @@
    select only **Stage packages**. Direct publication requires **Push new
    packages and package versions**. Check that the policy is active before
    the first release. NuGet may require reactivation after seven days.
+4. Before the first stable release, create a [fine-grained token](https://github.com/settings/personal-access-tokens/new)
+   for `thoemmi/homebrew-tap` only. Grant **Contents** read and write access
+   and store it as the `HOMEBREW_TAP_TOKEN` Actions secret in **PsuCtl**.
 
 ## Stable releases
 
@@ -77,16 +80,15 @@ before rerunning only `submit-winget`. The GitHub release is already live.
 
 ## Homebrew
 
-The [Homebrew workflow](workflows/package-homebrew.yml) builds each bottle from the
-checked-out source, installs it locally and runs `brew test`. Homebrew merges
-the four checksums into the `homebrew-formula` workflow artifact. Pull
-requests and previews exercise the packaging steps without updating the tap.
+The [Homebrew workflow](workflows/package-homebrew.yml) uses a local tap to
+build, install and test each bottle. It combines the [formula template](homebrew/psuctl.rb)
+with the source revision and four bottle checksums in the `homebrew-formula`
+artifact. Pull requests and previews run these checks without the tap token.
 
-After a stable GitHub release succeeds, `update-homebrew` commits the
-[formula](../HomebrewFormula/psuctl.rb) to `main` using the workflow token. It pins the
-tag and commit for source builds. The `--HEAD` option continues to track `main`.
-The token needs permission to update this file on `main`.
+After a stable GitHub release succeeds, `update-homebrew` creates or updates
+`Formula/psuctl.rb` on `main` in [thoemmi/homebrew-tap](https://github.com/thoemmi/homebrew-tap).
+The bottles stay on the PsuCtl release. Edit the template here for future releases.
 
-If this step fails, the release is already published. Rerun only
-`update-homebrew` for a transient failure. If the formula changed since the
-tag, compare the artifact with `main` and reconcile the changes in a PR.
+If publication to the tap fails, the release is already live. Rerun only
+`update-homebrew` after fixing the issue. An identical formula is a no-op.
+The workflow refuses to replace a different formula for the same or a newer version.

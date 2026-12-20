@@ -6,16 +6,17 @@ set -euo pipefail
 mode=$1
 tag=$2
 version=${tag#v}
-tap=thoemmi/psuctl
+tap=thoemmi/tap
 formula=$tap/psuctl
 root_url="https://github.com/thoemmi/PsuCtl/releases/download/$tag"
 if [[ $(uname) == Linux ]]; then
   eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
 fi
 
+# Use a local tap so pull requests and previews never need access to the release tap.
 brew tap "$tap" "$PWD"
-recipe="$(brew --repo "$tap")/HomebrewFormula/psuctl.rb"
-mkdir -p artifacts
+recipe="$(brew --repo "$tap")/Formula/psuctl.rb"
+mkdir -p artifacts "$(dirname "$recipe")"
 checksum=
 if [[ $mode == build ]]; then
   git archive --format=tar.gz -o "$RUNNER_TEMP/psuctl-$version.tar.gz" HEAD
@@ -27,21 +28,16 @@ else
   exit 2
 fi
 
-# Keep the hand-written install and test blocks. Only stable releases commit
-# the generated URL and the bottle block written by Homebrew.
+# Add the source to the template before Homebrew writes the bottle block.
 awk -v url="$source_url" -v version="$version" -v sha="$checksum" '
-  /^  (url|version|sha256) / { next }
-  /^  bottle do$/,/^  end$/ { next }
   /^  homepage / {
     print; print url
     if (sha || version ~ /-preview/) print "  version \"" version "\""
     if (sha) print "  sha256 \"" sha "\""
     next
   }
-  /^$/ && blank { next }
-  { blank = /^$/ }
   { print }
-' HomebrewFormula/psuctl.rb > "$recipe"
+' .github/homebrew/psuctl.rb > "$recipe"
 
 if [[ $mode == build ]]; then
   cd artifacts
@@ -69,6 +65,6 @@ else
     .formulae[0] | .versions.stable == $version and
     (.bottle.stable.files | length == 4 and all(.[]; .url | startswith($url + "/")))' "$RUNNER_TEMP/formula.json"
   jq -r '.formulae[0].bottle.stable.files[] | .sha256 + "  artifacts/" + (.url | split("/") | last)' \
-    "$RUNNER_TEMP/formula.json" | sha256sum --check
+    "$RUNNER_TEMP/formula.json" | shasum -a 256 -c
   cp "$recipe" artifacts/psuctl.rb
 fi
