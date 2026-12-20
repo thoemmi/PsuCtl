@@ -9,7 +9,6 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - HomebrewFormula/psuctl.rb
       - .github/homebrew/**
       - .github/workflows/package-homebrew.yml
       - .github/workflows/release.yml
