@@ -41,9 +41,10 @@ previews directly. Stable tags always request direct publication.
 ## GitHub releases
 
 The [workflow](workflows/release.yml) tests the selected commit and builds
-two Windows ZIP archives, two Linux tarballs and four Homebrew bottles for
-macOS and Linux before uploading `ThomasFreudenberg.PsuCtl` to NuGet.org.
-It attaches all eight files to the GitHub release.
+six CLI archives (Windows, macOS and Linux, each for x64 and ARM64) and
+four Homebrew bottles for macOS and Linux before uploading
+`ThomasFreudenberg.PsuCtl` to NuGet.org. It attaches all ten files to the
+GitHub release.
 Each release includes generated notes and a link to the exact package version.
 The link only works after public NuGet publication.
 

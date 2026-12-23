@@ -158,7 +158,7 @@ jobs:
           [[ ${#bottles[@]} == 4 ]]
           archives=(
             psuctl-"$TAG"-win-{x64,arm64}.zip
-            psuctl-"$TAG"-linux-{x64,arm64}.tar.gz
+            psuctl-"$TAG"-{osx,linux}-{x64,arm64}.tar.gz
             "${bottles[@]}"
           )
 

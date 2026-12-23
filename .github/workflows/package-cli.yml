@@ -29,6 +29,8 @@ jobs:
         include:
           - { os: windows-latest, rid: win-x64 }
           - { os: windows-11-arm, rid: win-arm64 }
+          - { os: macos-26-intel, rid: osx-x64 }
+          - { os: macos-26, rid: osx-arm64 }
           - { os: ubuntu-24.04, rid: linux-x64 }
           - { os: ubuntu-24.04-arm, rid: linux-arm64 }
 
@@ -65,7 +67,8 @@ jobs:
             Expand-Archive -Path "$archive.zip" -DestinationPath ../test
             $cli = '../test/psuctl.exe'
           } else {
-            tar -czf "$archive.tar.gz" @docs psuctl libSystem.IO.Ports.Native.so
+            $library = $IsMacOS ? 'libSystem.IO.Ports.Native.dylib' : 'libSystem.IO.Ports.Native.so'
+            tar -czf "$archive.tar.gz" @docs psuctl $library
             New-Item -ItemType Directory -Path ../test | Out-Null
             tar -xzf "$archive.tar.gz" -C ../test
             $cli = '../test/psuctl'
