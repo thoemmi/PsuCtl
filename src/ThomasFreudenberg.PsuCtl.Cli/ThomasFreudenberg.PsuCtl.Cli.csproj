@@ -13,7 +13,16 @@
     <PackageReference Include="ConsoleAppFramework" PrivateAssets="all" />
     <PackageReference Include="GitVersion.MsBuild" PrivateAssets="all" />
     <PackageReference Include="Spectre.Console" />
+    <PackageReference Include="System.IO.Ports" GeneratePathProperty="true" />
     <ProjectReference Include="../ThomasFreudenberg.PsuCtl/ThomasFreudenberg.PsuCtl.csproj" />
     <InternalsVisibleTo Include="ThomasFreudenberg.PsuCtl.Tests" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <None Include="../../LICENSE;../../README.md;../../THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../assets/psuctl.svg" Link="assets/psuctl.svg" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The Native AOT compiler package carries the runtime notices, even when the SDK installs a stripped runtime pack. -->
+    <None Include="$(PkgMicrosoft_DotNet_ILCompiler)/THIRD-PARTY-NOTICES.TXT" Link="notices/dotnet-runtime.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgSystem_IO_Ports)/THIRD-PARTY-NOTICES.TXT" Link="notices/system.io.ports.txt" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

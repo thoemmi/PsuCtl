@@ -162,7 +162,8 @@ Please follow the [code of conduct][conduct] and [report security concerns priva
 
 ## License
 
-[MIT](https://github.com/thoemmi/PsuCtl/blob/main/LICENSE)
+PsuCtl is licensed under the [MIT License](https://github.com/thoemmi/PsuCtl/blob/main/LICENSE).
+See the [third-party notices](THIRD-PARTY-NOTICES.txt) for software included in the native CLI.
 
 [contributing]: https://github.com/thoemmi/PsuCtl/blob/main/CONTRIBUTING.md
 [conduct]: https://github.com/thoemmi/PsuCtl/blob/main/CODE_OF_CONDUCT.md
