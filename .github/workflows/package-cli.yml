@@ -9,6 +9,9 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - THIRD-PARTY-NOTICES.txt
+      - assets/psuctl.svg
+      - src/ThomasFreudenberg.PsuCtl.Cli/ThomasFreudenberg.PsuCtl.Cli.csproj
       - .github/workflows/package-cli.yml
       - .github/workflows/release.yml
 
@@ -44,6 +47,7 @@ jobs:
 
       - name: Package and test the extracted CLI
         shell: pwsh
+        working-directory: artifacts/cli
         env:
           TAG: ${{ inputs.tag }}
           RID: ${{ matrix.rid }}
@@ -54,16 +58,23 @@ jobs:
             throw "CLI version $version does not match release tag $env:TAG."
           }
 
-          $archive = "artifacts/psuctl-v$version-$env:RID"
+          $archive = "../psuctl-v$version-$env:RID"
+          $docs = 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.txt', 'assets', 'notices'
           if ($IsWindows) {
-            Compress-Archive -Path artifacts/cli/psuctl.exe, LICENSE, README.md -DestinationPath "$archive.zip"
-            Expand-Archive -Path "$archive.zip" -DestinationPath artifacts/test
-            $cli = './artifacts/test/psuctl.exe'
+            Compress-Archive -Path ($docs + 'psuctl.exe') -DestinationPath "$archive.zip"
+            Expand-Archive -Path "$archive.zip" -DestinationPath ../test
+            $cli = '../test/psuctl.exe'
           } else {
-            tar -czf "$archive.tar.gz" LICENSE README.md -C artifacts/cli psuctl libSystem.IO.Ports.Native.so
-            New-Item -ItemType Directory -Path artifacts/test | Out-Null
-            tar -xzf "$archive.tar.gz" -C artifacts/test
-            $cli = './artifacts/test/psuctl'
+            tar -czf "$archive.tar.gz" @docs psuctl libSystem.IO.Ports.Native.so
+            New-Item -ItemType Directory -Path ../test | Out-Null
+            tar -xzf "$archive.tar.gz" -C ../test
+            $cli = '../test/psuctl'
+          }
+
+          foreach ($file in 'THIRD-PARTY-NOTICES.txt', 'assets/psuctl.svg', 'notices/dotnet-runtime.txt', 'notices/system.io.ports.txt') {
+            if (!(Get-Item "../test/$file").Length) {
+              throw "Missing or empty file in archive: $file"
+            }
           }
 
           if ((& $cli --version) -cne $version) {
@@ -73,7 +84,7 @@ jobs:
 
           # Listing ports alone does not load the native serial library.
           $PSNativeCommandUseErrorActionPreference = $false
-          $errorText = & $cli measure "$PWD/artifacts/test/missing-port" 2>&1
+          $errorText = & $cli measure "$PWD/../test/missing-port" 2>&1
           if ($LASTEXITCODE -ne 1) {
             throw "Expected a device error (exit 1), got $LASTEXITCODE. $errorText"
           }

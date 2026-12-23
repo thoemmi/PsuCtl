@@ -29,11 +29,16 @@ class Psuctl < Formula
     args = build.head? ? [] : ["-p:DisableGitVersionTask=true", "-p:Version=#{version}"]
     system "dotnet", "publish", "src/ThomasFreudenberg.PsuCtl.Cli", "--disable-build-servers",
            "-c", "Release", "-o", "publish", *args
+    prefix.install "publish/THIRD-PARTY-NOTICES.txt", "publish/notices", "publish/assets"
     libexec.install "publish/psuctl", "publish/#{shared_library("libSystem.IO.Ports.Native")}"
     bin.install_symlink libexec/"psuctl"
   end
 
   test do
+    %w[THIRD-PARTY-NOTICES.txt assets/psuctl.svg notices/dotnet-runtime.txt notices/system.io.ports.txt].each do |file|
+      assert_predicate prefix/file, :size?
+    end
+
     reported = shell_output("#{bin}/psuctl --version").strip
     assert_match(/^\d+\.\d+(-preview\.\d+)?$/, reported)
     assert_equal version.to_s, reported unless version.head?

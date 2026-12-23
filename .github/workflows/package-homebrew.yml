@@ -9,6 +9,9 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - THIRD-PARTY-NOTICES.txt
+      - assets/psuctl.svg
+      - src/ThomasFreudenberg.PsuCtl.Cli/ThomasFreudenberg.PsuCtl.Cli.csproj
       - .github/homebrew/**
       - .github/workflows/package-homebrew.yml
       - .github/workflows/release.yml
