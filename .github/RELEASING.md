@@ -14,9 +14,15 @@
    select only **Stage packages**. Direct publication requires **Push new
    packages and package versions**. Check that the policy is active before
    the first release. NuGet may require reactivation after seven days.
-4. Before the first stable release, create a [fine-grained token](https://github.com/settings/personal-access-tokens/new)
+4. Before the first public preview or stable release, create a [fine-grained token](https://github.com/settings/personal-access-tokens/new)
    for `thoemmi/homebrew-tap` only. Grant **Contents** read and write access
    and store it as the `HOMEBREW_TAP_TOKEN` Actions secret in **PsuCtl**.
+5. After the first upload of each package (`tap/psuctl-preview` and
+   `tap/psuctl`), open its settings under
+   [GitHub Packages](https://github.com/thoemmi?tab=packages) and
+   [set its visibility to public](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility).
+   New packages default to private, even for public repositories.
+   Rerun `update-homebrew` once the required packages are public.
 
 ## Stable releases
 
@@ -41,9 +47,10 @@ previews directly. Stable tags always request direct publication.
 ## GitHub releases
 
 The [workflow](workflows/release.yml) tests the selected commit and builds
-two Windows ZIP archives, two Linux tarballs and four Homebrew bottles for
-macOS and Linux before uploading `ThomasFreudenberg.PsuCtl` to NuGet.org.
-It attaches all eight files to the GitHub release.
+six CLI archives (Windows, macOS and Linux, each for x64 and ARM64) and
+four Homebrew bottles per formula for macOS and Linux before uploading
+`ThomasFreudenberg.PsuCtl` to NuGet.org. Only the six CLI archives are
+attached to the GitHub release.
 Each release includes generated notes and a link to the exact package version.
 The link only works after public NuGet publication.
 
@@ -80,14 +87,43 @@ before rerunning only `submit-winget`. The GitHub release is already live.
 
 ## Homebrew
 
-The [Homebrew workflow](workflows/package-homebrew.yml) uses a local tap to
-build, install and test each bottle. It combines the [formula template](homebrew/psuctl.rb)
-with the source revision and four bottle checksums in the `homebrew-formula`
-artifact. Pull requests and previews run these checks without the tap token.
+| Trigger | Bottles built | Tap updates |
+| --- | ---: | --- |
+| Stable tag | 8 | `psuctl` and `psuctl-preview` |
+| Public preview | 4 | `psuctl-preview` only |
+| Private preview | 4 | None |
+| Packaging pull request | 8 | None |
 
-After a stable GitHub release succeeds, `update-homebrew` creates or updates
-`Formula/psuctl.rb` on `main` in [thoemmi/homebrew-tap](https://github.com/thoemmi/homebrew-tap).
-The bottles stay on the PsuCtl release. Edit the template here for future releases.
+Both formulae use the same CLI archives. Each installs its own copy of
+`psuctl` under `libexec` and exposes a command named after the formula.
+For example, publishing `v0.1` advances both commands to `0.1`. Publishing
+`v0.2-preview.1` then advances only `psuctl-preview`.
+
+The [CLI workflow](workflows/package-cli.yml) passes the tested macOS and Linux
+archives to the [Homebrew workflow](workflows/package-homebrew.yml). Each runner
+builds the bottles from its archive, installs them in a local tap and checks that
+both native files match the originals byte for byte. The tests open a missing
+port to exercise the serial library and ICU on Linux.
+
+Homebrew prepares one OCI image per formula with all four bottles using
+`brew pr-upload --dry-run --no-commit`. The workflow verifies the platform
+list, the index digest and the four bottle checksums. Pull requests and
+private previews keep the images in GitHub Actions only.
+
+After a stable release or public preview, `publish-bottles` copies each tested
+image to `ghcr.io/thoemmi/tap/<formula>:<version>` (without the leading `v`).
+Only this job has `packages: write`. It uses the built-in `GITHUB_TOKEN`.
+If the upload fails, rerun this job. An identical image is a no-op and
+the job refuses to replace a different image at the same tag.
+
+The generated [formula](homebrew/psuctl.rb) pins the version and checksums for
+all four archives and bottles. If no bottle matches, Homebrew installs the
+corresponding CLI archive. Only `brew install --HEAD` compiles from source.
+
+The `update-homebrew` job checks that all required GHCR indexes are
+accessible anonymously before updating `Formula/<formula>.rb` on `main` in
+[thoemmi/homebrew-tap](https://github.com/thoemmi/homebrew-tap).
+Edit the template here for future releases.
 
 If publication to the tap fails, the release is already live. Rerun only
 `update-homebrew` after fixing the issue. An identical formula is a no-op.

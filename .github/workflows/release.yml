@@ -10,6 +10,8 @@ permissions: {}
 
 env:
   PUBLISH_DIRECTLY: ${{ github.event_name == 'push' || github.event.repository.visibility == 'public' }}
+  BOTTLE_REPOSITORY: ghcr.io/thoemmi/tap
+  HOMEBREW_FORMULAE: ${{ github.event_name == 'push' && 'psuctl psuctl-preview' || 'psuctl-preview' }}
 
 jobs:
   pack:
@@ -24,6 +26,7 @@ jobs:
       package: ${{ steps.pack.outputs.package }}
       version: ${{ steps.pack.outputs.version }}
       tag: ${{ steps.pack.outputs.tag }}
+      publish-directly: ${{ env.PUBLISH_DIRECTLY }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,16 +89,8 @@ jobs:
     with:
       tag: ${{ needs.pack.outputs.tag }}
 
-  homebrew:
-    needs: pack
-    permissions:
-      contents: read
-    uses: ./.github/workflows/package-homebrew.yml
-    with:
-      tag: ${{ needs.pack.outputs.tag }}
-
   publish:
-    needs: [pack, cli, homebrew]
+    needs: [pack, cli]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -154,12 +149,9 @@ jobs:
           TAG: ${{ needs.pack.outputs.tag }}
         shell: bash
         run: |
-          bottles=(psuctl-"${TAG#v}".*.bottle.tar.gz)
-          [[ ${#bottles[@]} == 4 ]]
           archives=(
             psuctl-"$TAG"-win-{x64,arm64}.zip
-            psuctl-"$TAG"-linux-{x64,arm64}.tar.gz
-            "${bottles[@]}"
+            psuctl-"$TAG"-{osx,linux}-{x64,arm64}.tar.gz
           )
 
           if [[ $GITHUB_EVENT_NAME == push ]]; then
@@ -214,9 +206,47 @@ jobs:
               --urls "$archive-x64.zip|x64" "$archive-arm64.zip|arm64" `
               --release-notes-url "$releases/tag/$tag" --submit --no-open
 
-  update-homebrew:
-    if: github.event_name == 'push' && github.repository == 'thoemmi/PsuCtl'
+  publish-bottles:
+    if: github.repository == 'thoemmi/PsuCtl' && needs.pack.outputs.publish-directly == 'true'
     needs: [pack, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: write
+
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: homebrew-oci
+          path: oci
+
+      - name: Publish the bottles for each formula to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/ghcr-auth.json
+          TAG: ${{ needs.pack.outputs.tag }}
+        shell: bash
+        run: |
+          skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io <<< "$GH_TOKEN"
+          for name in $HOMEBREW_FORMULAE; do
+            image="docker://$BOTTLE_REPOSITORY/$name:${TAG#v}"
+            source="oci:oci/$name:${TAG#v}"
+            if skopeo inspect --raw "$image" > current.json 2> error.log; then
+              skopeo inspect --raw "$source" | cmp - current.json || {
+                echo "::error::A different bottle index already exists for $name $TAG."
+                exit 1
+              }
+              echo "Bottles already published for $name $TAG."
+            elif grep -Eqi '(manifest|name) unknown' error.log; then
+              skopeo copy --retry-times=3 --all --preserve-digests "$source" "$image"
+            else
+              cat error.log >&2
+              exit 1
+            fi
+          done
+
+  update-homebrew:
+    needs: [pack, publish-bottles]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -226,7 +256,21 @@ jobs:
         with:
           name: homebrew-formula
 
-      - name: Publish the formula to thoemmi/homebrew-tap
+      - name: Verify anonymous access to every pinned index before updating the tap
+        env:
+          TAG: ${{ needs.pack.outputs.tag }}
+        shell: bash
+        run: |
+          for name in $HOMEBREW_FORMULAE; do
+            if ! skopeo inspect --raw --no-creds --retry-times=3 "docker://$BOTTLE_REPOSITORY/$name:${TAG#v}" > index.json; then
+              echo "::error::Check that the tap/$name package is public, then rerun update-homebrew."
+              exit 1
+            fi
+            digest=$(sha256sum index.json | cut -d' ' -f1)
+            grep -Fx "    manifest_sha256 \"$digest\"" "$name.rb"
+          done
+
+      - name: Publish the formulae to thoemmi/homebrew-tap
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ needs.pack.outputs.tag }}
@@ -234,25 +278,26 @@ jobs:
         run: |
           : "${GH_TOKEN:?Set HOMEBREW_TAP_TOKEN to update the Homebrew tap.}"
           tap=repos/thoemmi/homebrew-tap
-          # The first release creates the formula. Later updates require its current blob SHA.
-          current=$(gh api "$tap/git/trees/main?recursive=1" --jq '.tree[] | select(.path == "Formula/psuctl.rb") | .sha')
-          if [[ $current == "$(git hash-object psuctl.rb)" ]]; then
-            echo "The formula is already up to date."
-            exit 0
-          fi
-
-          sha_arg=()
-          if [[ -n $current ]]; then
-            previous=$(gh api "$tap/git/blobs/$current" -H 'Accept: application/vnd.github.raw+json' |
-              sed -nE 's/.*tag: "(v[0-9]+\.[0-9]+)".*/\1/p')
-            # A rerun must never overwrite a newer release or change an existing version.
-            if [[ -z $previous ]] || ! printf '%s\n' "$previous" "$TAG" | sort -V -u -C; then
-              echo "::error::Cannot update the tap from '$previous' to $TAG. Check Formula/psuctl.rb."
-              exit 1
+          tree=$(gh api "$tap/git/trees/main?recursive=1")
+          for name in $HOMEBREW_FORMULAE; do
+            path="Formula/$name.rb"
+            current=$(jq -r --arg path "$path" '.tree[] | select(.path == $path) | .sha' <<< "$tree")
+            if [[ $current == "$(git hash-object "$name.rb")" ]]; then
+              echo "$name is already up to date."
+              continue
             fi
-            sha_arg=(-f sha="$current")
-          fi
-
-          content=$(base64 < psuctl.rb | tr -d '\n')
-          gh api --method PUT "$tap/contents/Formula/psuctl.rb" -f branch=main "${sha_arg[@]}" \
-            -f message="Update psuctl to $TAG" -f content="$content" --jq .commit.html_url
+            sha_arg=()
+            if [[ -n $current ]]; then
+              previous=$(gh api "$tap/git/blobs/$current" -H 'Accept: application/vnd.github.raw+json' |
+                sed -nE 's/^  version "([0-9]+\.[0-9]+(-preview\.[0-9]+)?)"$/v\1/p')
+              # GNU version sort puts ~ before the end of a version, so 0.1-preview.10 precedes 0.1.
+              if [[ -z $previous ]] || ! printf '%s\n' "$previous" "$TAG" | tr '-' '~' | sort -V -u -C; then
+                echo "::error::Cannot update $path from '$previous' to $TAG."
+                exit 1
+              fi
+              sha_arg=(-f sha="$current")
+            fi
+            content=$(base64 < "$name.rb" | tr -d '\n')
+            gh api --method PUT "$tap/contents/$path" -f branch=main "${sha_arg[@]}" \
+              -f message="Update $name to $TAG" -f content="$content" --jq .commit.html_url
+          done

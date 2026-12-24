@@ -18,10 +18,11 @@ winget upgrade --id ThomasFreudenberg.PsuCtl --exact
 
 ### Homebrew (macOS and Linux)
 
-Starting with the first stable release, install `psuctl` from the
-[Homebrew tap](https://github.com/thoemmi/homebrew-tap). Homebrew installs
-a prebuilt package (a bottle) on supported Apple Silicon, Intel Mac,
-Linux ARM64 and Linux x64 systems. Bottles run without the .NET SDK.
+The [Homebrew tap](https://github.com/thoemmi/homebrew-tap) provides
+prebuilt packages (bottles) for Apple silicon, Intel Macs, Linux ARM64 and
+Linux x64. Bottles run without the .NET SDK.
+
+For stable releases, use `psuctl`.
 
 ```sh
 brew install thoemmi/tap/psuctl
@@ -29,21 +30,39 @@ psuctl --version
 brew upgrade psuctl
 ```
 
-### Prebuilt archives (Windows and Linux)
+To try public previews, install `psuctl-preview`. It also receives every
+stable release. Both commands can be installed side by side.
+
+```sh
+brew install thoemmi/tap/psuctl-preview
+psuctl-preview --version
+brew upgrade psuctl-preview
+```
+
+Each command becomes available with its first release. Use `psuctl-preview`
+in place of `psuctl` in the examples below to run the preview channel.
+
+### Prebuilt archives
 
 Download the archive for your system from [GitHub Releases](https://github.com/thoemmi/PsuCtl/releases).
 The native CLI runs without a separate .NET installation.
 
+On macOS, we recommend [Homebrew](#homebrew-macos-and-linux). Gatekeeper
+may block the downloaded `psuctl` executable because it lacks a Developer ID
+signature and Apple notarization.
+
 | Platform | x64 | ARM64 |
 | --- | --- | --- |
 | Windows | `win-x64.zip` | `win-arm64.zip` |
+| macOS | `osx-x64.tar.gz` (Intel) | `osx-arm64.tar.gz` (Apple silicon) |
 | Linux (glibc and ICU) | `linux-x64.tar.gz` | `linux-arm64.tar.gz` |
 
 Each filename starts with the tool and release tag, for example
 `psuctl-v0.1-linux-arm64.tar.gz`.
 
 Extract the archive into its own directory and add that directory to your
-`PATH`. On Linux, keep `libSystem.IO.Ports.Native.so` next to `psuctl`.
+`PATH`. Keep `libSystem.IO.Ports.Native.dylib` (macOS) or
+`libSystem.IO.Ports.Native.so` (Linux) next to `psuctl`.
 Run `psuctl --version` to check the installation.
 
 ### Usage
