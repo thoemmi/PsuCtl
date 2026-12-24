@@ -1,43 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run in a fresh CI runner. Use the checked-out commit even for private previews
-# and pull requests, which have no downloadable release tag.
 mode=$1
-tag=$2
-version=${tag#v}
 tap=thoemmi/tap
 formula=$tap/psuctl
-root_url="https://github.com/thoemmi/PsuCtl/releases/download/$tag"
 if [[ $(uname) == Linux ]]; then
   eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
 fi
 
-# Use a local tap so pull requests and previews never need access to the release tap.
+# Use the version from the CLI archives, including GitVersion's pull request labels.
+archives=(archives/psuctl-v*.tar.gz)
+[[ ${#archives[@]} == 4 ]]
+version=${archives[0]#archives/psuctl-v}
+version=${version%-*-*.tar.gz}
+[[ $version =~ ^[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+root_url="https://github.com/thoemmi/PsuCtl/releases/download/v$version"
+case $mode in
+  build) archive_url="file://$PWD/archives" ;;
+  merge) archive_url=$root_url ;;
+  *) exit 2 ;;
+esac
+
+# The same formula can install the local archives before the release exists.
 brew tap "$tap" "$PWD"
 recipe="$(brew --repo "$tap")/Formula/psuctl.rb"
 mkdir -p artifacts "$(dirname "$recipe")"
-checksum=
-if [[ $mode == build ]]; then
-  git archive --format=tar.gz -o "$RUNNER_TEMP/psuctl-$version.tar.gz" HEAD
-  source_url="  url \"file://$RUNNER_TEMP/psuctl-$version.tar.gz\""
-  checksum=$(shasum -a 256 "$RUNNER_TEMP/psuctl-$version.tar.gz" | cut -d' ' -f1)
-elif [[ $mode == merge ]]; then
-  source_url="  url \"https://github.com/thoemmi/PsuCtl.git\", tag: \"$tag\", revision: \"$(git rev-parse HEAD)\""
-else
-  exit 2
-fi
-
-# Add the source to the template before Homebrew writes the bottle block.
-awk -v url="$source_url" -v version="$version" -v sha="$checksum" '
-  /^  homepage / {
-    print; print url
-    if (sha || version ~ /-preview/) print "  version \"" version "\""
-    if (sha) print "  sha256 \"" sha "\""
-    next
-  }
-  { print }
-' .github/homebrew/psuctl.rb > "$recipe"
+substitutions=(-e "s|@VERSION@|$version|g" -e "s|@URL@|$archive_url|g")
+for rid in osx-arm64 osx-x64 linux-arm64 linux-x64; do
+  sha=$(shasum -a 256 "archives/psuctl-v$version-$rid.tar.gz" | cut -d' ' -f1)
+  substitutions+=(-e "s|@$rid@|$sha|g")
+done
+sed "${substitutions[@]}" .github/homebrew/psuctl.rb > "$recipe"
 
 if [[ $mode == build ]]; then
   cd artifacts
@@ -54,9 +47,16 @@ if [[ $mode == build ]]; then
   brew bottle --merge --write --no-commit "$RUNNER_TEMP/local.json"
   HOMEBREW_NO_AUTOREMOVE=1 brew uninstall "$formula"
   brew install "$formula"
-  jq -e '.poured_from_bottle' "$(brew --prefix "$formula")/INSTALL_RECEIPT.json"
+  prefix=$(brew --prefix "$formula")
+  jq -e '.poured_from_bottle' "$prefix/INSTALL_RECEIPT.json"
   brew test "$formula"
   [[ $(psuctl --version) == "$version" ]]
+
+  # Compare the installed binaries with the exact archive Homebrew selected.
+  archive=$(brew info --json=v2 "$formula" | jq -er '.formulae[0].urls.stable.url')
+  for file in "$prefix"/libexec/*; do
+    tar -xOf "${archive#file://}" "${file##*/}" | cmp - "$file"
+  done
 else
   brew trust --formula "$formula"
   brew bottle --merge --write --no-commit artifacts/*.bottle.json

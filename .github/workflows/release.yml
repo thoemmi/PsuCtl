@@ -86,16 +86,8 @@ jobs:
     with:
       tag: ${{ needs.pack.outputs.tag }}
 
-  homebrew:
-    needs: pack
-    permissions:
-      contents: read
-    uses: ./.github/workflows/package-homebrew.yml
-    with:
-      tag: ${{ needs.pack.outputs.tag }}
-
   publish:
-    needs: [pack, cli, homebrew]
+    needs: [pack, cli]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -244,7 +236,7 @@ jobs:
           sha_arg=()
           if [[ -n $current ]]; then
             previous=$(gh api "$tap/git/blobs/$current" -H 'Accept: application/vnd.github.raw+json' |
-              sed -nE 's/.*tag: "(v[0-9]+\.[0-9]+)".*/\1/p')
+              sed -nE 's/^  version "([0-9]+\.[0-9]+)"$/v\1/p')
             # A rerun must never overwrite a newer release or change an existing version.
             if [[ -z $previous ]] || ! printf '%s\n' "$previous" "$TAG" | sort -V -u -C; then
               echo "::error::Cannot update the tap from '$previous' to $TAG. Check Formula/psuctl.rb."

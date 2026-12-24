@@ -12,7 +12,9 @@ on:
       - THIRD-PARTY-NOTICES.txt
       - assets/psuctl.svg
       - src/ThomasFreudenberg.PsuCtl.Cli/ThomasFreudenberg.PsuCtl.Cli.csproj
+      - .github/homebrew/**
       - .github/workflows/package-cli.yml
+      - .github/workflows/package-homebrew.yml
       - .github/workflows/release.yml
 
 permissions:
@@ -98,3 +100,7 @@ jobs:
           name: cli-${{ matrix.rid }}
           path: artifacts/psuctl-*
           if-no-files-found: error
+
+  homebrew:
+    needs: package
+    uses: ./.github/workflows/package-homebrew.yml

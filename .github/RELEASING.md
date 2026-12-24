@@ -81,10 +81,16 @@ before rerunning only `submit-winget`. The GitHub release is already live.
 
 ## Homebrew
 
-The [Homebrew workflow](workflows/package-homebrew.yml) uses a local tap to
-build, install and test each bottle. It combines the [formula template](homebrew/psuctl.rb)
-with the source revision and four bottle checksums in the `homebrew-formula`
-artifact. Pull requests and previews run these checks without the tap token.
+The [CLI workflow](workflows/package-cli.yml) passes the tested macOS and Linux
+archives to the [Homebrew workflow](workflows/package-homebrew.yml). Each runner
+builds a bottle from its archive, installs it in a local tap and checks that
+both native files match the originals byte for byte. The tests open a missing
+port to exercise the serial library and ICU on Linux. Pull requests and
+previews run these checks without the tap token.
+
+The generated [formula](homebrew/psuctl.rb) pins the version and checksums for
+all four archives and bottles. If no bottle matches, Homebrew installs the
+corresponding CLI archive. Only `brew install --HEAD` compiles from source.
 
 After a stable GitHub release succeeds, `update-homebrew` creates or updates
 `Formula/psuctl.rb` on `main` in [thoemmi/homebrew-tap](https://github.com/thoemmi/homebrew-tap).
