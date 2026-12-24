@@ -12,6 +12,8 @@ if (args.Contains("--"))
     return cli.UsageError("Unexpected argument '--'.");
 
 ConsoleApp.LogError = message => Environment.ExitCode = cli.UsageError(message);
+// Let the serial timeouts and the output-off verification finish after Ctrl+C.
+ConsoleApp.Timeout = Timeout.InfiniteTimeSpan;
 
 // A command missing all of its arguments would otherwise print help and return success.
 if (args is [var command] && !command.StartsWith('-'))
@@ -25,5 +27,6 @@ app.Add("measure", cli.Measure);
 app.Add("set-voltage", cli.SetVoltage);
 app.Add("set-current", cli.SetCurrent);
 app.Add("output", cli.Output);
-app.Run(args.Length == 0 ? ["--help"] : args);
+app.Add("waveform", cli.Waveform);
+await app.RunAsync(args.Length == 0 ? ["--help"] : args);
 return Environment.ExitCode;

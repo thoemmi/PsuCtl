@@ -61,6 +61,24 @@ internal sealed class CliOutput
         _terminal.WriteLine($"{readings.Watts:F3} W", _power);
     }
 
+    public void WriteWaveformStep(int number, int total, WaveformStep step, Measurements readings)
+    {
+        var heading = $"Step {number}/{total}";
+        var target = $"Set {step.Volts:F2} V   {step.Amps:F3} A   {step.Duration:g}";
+        if (_terminal is null)
+            Writer.WriteLine($"{heading}   {target}");
+        else
+        {
+            if (number == 1)
+                _terminal.WriteLine("Playing waveform. Press Ctrl+C to stop.", _muted);
+            _terminal.Write($"▶ {heading}", _bold);
+            _terminal.WriteLine($"   {target}", _muted);
+        }
+
+        Writer.Write("Measured   ");
+        WriteMeasurements(readings);
+    }
+
     public void WriteStatus(string port, DeviceIdentity id, bool enabled, DeviceSettings settings, Measurements readings)
     {
         if (_terminal is null)

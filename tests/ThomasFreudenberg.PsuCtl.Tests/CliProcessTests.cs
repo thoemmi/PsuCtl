@@ -12,6 +12,7 @@ public sealed class CliProcessTests
         await Assert.That(result.ExitStatus.ExitCode).IsEqualTo(0);
         await Assert.That(result.StandardOutput).Contains("status");
         await Assert.That(result.StandardOutput).Contains("set-voltage");
+        await Assert.That(result.StandardOutput).Contains("waveform");
         await Assert.That(result.StandardError).IsEmpty();
     }
 
@@ -24,6 +25,26 @@ public sealed class CliProcessTests
         await Assert.That(result.ExitStatus.ExitCode).IsEqualTo(0);
         await Assert.That(result.StandardOutput).Contains("Switch the output on or off");
         await Assert.That(result.StandardError).IsEmpty();
+    }
+
+    [Test]
+    public async Task WaveformHelpDescribesPlaybackAndDoesNotAccessTheFile()
+    {
+        var result = await Run("waveform", "missing-port", "missing.json", "--keep-output-on", "--help");
+        await Assert.That(result.ExitStatus.ExitCode).IsEqualTo(0);
+        await Assert.That(result.StandardOutput).Contains("--keep-output-on");
+        await Assert.That(result.StandardOutput).Contains("Ctrl+C");
+        await Assert.That(result.StandardError).IsEmpty();
+    }
+
+    [Test]
+    public async Task MissingWaveformReportsTheFileEvenWithKeepOutputOn()
+    {
+        var file = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        var result = await Run("waveform", "missing-port", file, "--keep-output-on");
+        await Assert.That(result.ExitStatus.ExitCode).IsEqualTo(2);
+        await Assert.That(result.StandardOutput).IsEmpty();
+        await Assert.That(result.StandardError).Contains(file);
     }
 
     [Test]
@@ -57,7 +78,8 @@ public sealed class CliProcessTests
             ["status"], ["status", "--unknown"], ["set-voltage"], ["set-current", "", "1"],
             ["output", "missing-port"], ["output", "missing-port", "yes"], ["output", "missing-port", "on", "off"],
             ["output", "missing-port", "on", "--version"], ["output", "--", "missing-port", "off"],
-            ["output", "missing-port", "on", "--", "extra"], ["output", "missing-port", "on", "--"]
+            ["output", "missing-port", "on", "--", "extra"], ["output", "missing-port", "on", "--"],
+            ["waveform"], ["waveform", "missing-port"], ["waveform", "missing-port", "file.json", "--keep-on"]
         ];
         foreach (var args in invalid)
         {

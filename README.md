@@ -82,11 +82,7 @@ psuctl measure COM3
 and protection limits. `measure` reads voltage, current and power once.
 Both commands leave the output and setpoints unchanged.
 
-On a color terminal, `status` shows readings, setpoints and protection
-limits side by side. The same colors identify voltage, current and power
-in `measure`. Set `NO_COLOR=1` for plain text. Redirected streams, terminals
-narrower than 60 columns and terminals without ANSI or Unicode support
-use plain text automatically. `ports` always prints one port per line.
+The CLI omits colors when you redirect output or set `NO_COLOR=1`.
 
 | Command | Effect |
 | --- | --- |
@@ -103,6 +99,17 @@ If verification fails, check the device before retrying.
 Run `psuctl --help` or `psuctl set-voltage --help` for details. The CLI
 returns `0` on success, `1` for device or communication errors and `2` for
 invalid arguments. Diagnostics go to standard error.
+
+### Waveforms
+
+Save the [example](https://github.com/thoemmi/PsuCtl/blob/main/examples/waveform.json)
+as `waveform.json`. It steps from 1 V to 2 V and back with a 50 mA current limit.
+**Playback turns the output on.** By default, it turns off after the last step.
+Press Ctrl+C to stop early.
+
+```sh
+psuctl waveform COM3 waveform.json
+```
 
 ## .NET library
 
@@ -144,44 +151,13 @@ If a write fails, the device may already have applied it. Check the output
 at the device before proceeding. Reopen the connection after a communication
 error or timeout.
 
-### Play a waveform
-
-Each step specifies volts, a current limit in amperes and a hold time.
-**Starting playback enables the output.** This example uses the open connection
-from above and returns to 1 V before switching the output off.
-
-```csharp
-WaveformStep[] steps =
-[
-    new(1m, 0.1m, TimeSpan.FromSeconds(5)),
-    new(2m, 0.1m, TimeSpan.FromSeconds(5)),
-    new(1m, 0.1m, TimeSpan.FromSeconds(5))
-];
-
-using var stop = new CancellationTokenSource();
-await supply.PlayWaveformAsync(steps, cancellationToken: stop.Token);
-```
-
-The library checks all steps against the device ranges and protection limits
-before changing the output. It configures the first step with the output off.
-The host times each hold after verifying the settings, so serial communication
-adds to the total playback time. You can read measurements during a hold.
-
-Pass `keepOutputOn: true` to leave the last step active after successful
-playback. Both modes retain the final setpoints. To stop early, call
-`stop.Cancel()` and await the playback task. Cancellation, disposal and
-playback errors trigger a shutdown attempt even with `keepOutputOn: true`.
-If shutdown cannot be confirmed, check the output on the device.
+For timed voltage and current limit changes, see the
+[`PlayWaveformAsync` example](https://github.com/thoemmi/PsuCtl/blob/main/src/ThomasFreudenberg.PsuCtl/README.md#waveforms).
 
 ## Build and run
 
-Use the .NET 11 SDK and a full Git clone. GitVersion derives versions from
-tags and commit history. A new tag such as `v0.1` automatically publishes
-`0.1.0` to NuGet and attaches the native CLI archives to the GitHub release.
-The next commit on `main` builds `0.2.0-preview.1`. Run **Publish release**
-manually from `main` to create a preview. While the repository is private,
-the workflow stages the NuGet package and creates a draft GitHub release
-with the CLI archives. In a public repository it publishes both directly.
+Use the .NET 11 SDK and a full Git clone so GitVersion can read the tags
+and commit history.
 
 ```sh
 dotnet build

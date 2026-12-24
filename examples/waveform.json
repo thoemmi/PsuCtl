@@ -1,0 +1,5 @@
+[
+  { "volts": 1.0, "amps": 0.050, "duration": "00:00:02" },
+  { "volts": 2.0, "duration": "00:00:03" },
+  { "volts": 1.0, "duration": "00:00:02" }
+]

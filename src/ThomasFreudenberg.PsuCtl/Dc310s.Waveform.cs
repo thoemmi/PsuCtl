@@ -2,11 +2,16 @@ using System.Runtime.ExceptionServices;
 
 namespace ThomasFreudenberg.PsuCtl;
 
-/// <summary>A voltage setpoint, current limit and hold time for one waveform step.</summary>
-/// <param name="Volts">Voltage in volts, from 0 to 30 in steps of 0.01.</param>
-/// <param name="Amps">Current limit in amperes, from 0 to 10 in steps of 0.001.</param>
+/// <summary>A timed change to the voltage setpoint, current limit or both.</summary>
+/// <param name="Volts">Voltage in volts, from 0 to 30 in steps of 0.01. Null keeps the previous setpoint.</param>
+/// <param name="Amps">Current limit in amperes, from 0 to 10 in steps of 0.001. Null keeps the previous limit.</param>
 /// <param name="Duration">Hold time, from 1 to 4,294,967,294 milliseconds.</param>
-public readonly record struct WaveformStep(decimal Volts, decimal Amps, TimeSpan Duration);
+public readonly record struct WaveformStep(decimal? Volts, decimal? Amps, TimeSpan Duration)
+{
+    /// <summary>Specify a hold time and supply only the setpoints that change.</summary>
+    public WaveformStep(TimeSpan duration, decimal? volts = null, decimal? amps = null)
+        : this(volts, amps, duration) { }
+}
 
 public sealed partial class Dc310s
 {
@@ -18,14 +23,44 @@ public sealed partial class Dc310s
 
     private Playback? _waveform;
 
+    /// <summary>Checks step durations and setpoints without connecting to a device.</summary>
+    /// <remarks>Playback also checks the protection limits configured on the connected device.</remarks>
+    /// <exception cref="ArgumentException">The sequence is empty or contains an invalid step.</exception>
+    public static void ValidateWaveform(ReadOnlySpan<WaveformStep> steps)
+    {
+        if (steps.IsEmpty)
+            throw new ArgumentException("A waveform must contain at least one step.", nameof(steps));
+        if (steps[0].Volts is null || steps[0].Amps is null)
+            throw new ArgumentException("The first step must specify both volts and amps.", nameof(steps));
+
+        for (var i = 0; i < steps.Length; i++)
+        {
+            var step = steps[i];
+            if (step.Volts is null && step.Amps is null)
+                throw new ArgumentException($"Step {i + 1} must specify volts, amps or both.", nameof(steps));
+            if (step.Volts is { } volts)
+                ValidateVoltage(volts);
+            if (step.Amps is { } amps)
+                ValidateCurrent(amps);
+            if (step.Duration < TimeSpan.FromMilliseconds(1) ||
+                step.Duration > TimeSpan.FromMilliseconds(uint.MaxValue - 1))
+                throw new ArgumentOutOfRangeException(nameof(steps), step.Duration,
+                    "Use a step duration from 1 to 4,294,967,294 milliseconds.");
+        }
+    }
+
     /// <summary>Plays a sequence of steps once, timed by the host.</summary>
-    /// <param name="steps">A nonempty sequence. Each step must stay below the protection limits.</param>
+    /// <param name="steps">The first step must specify both setpoints. Subsequent steps must specify at least one.</param>
     /// <param name="keepOutputOn">Keep the output on after successful playback. Defaults to switching it off.</param>
     /// <param name="cancellationToken">Cancel playback and switch the output off.</param>
+    /// <param name="stepStarted">Called synchronously at the start of each hold with the zero-based index
+    /// and a step containing both active setpoints and the duration.
+    /// Time spent in the callback counts toward the hold. Throwing stops playback.</param>
     /// <remarks>
-    /// All steps are copied and validated before the first change. The first step is configured
-    /// with the output off. Each hold starts after the writes have been verified. Serial I/O
-    /// is synchronous and adds to the total time. The final setpoints are not reset.
+    /// The entire sequence is checked against the protection limits before the first change.
+    /// The first step is configured with the output off. Each specified value is written
+    /// and verified, even if repeated. Omitted values keep their previous setting.
+    /// Each hold starts after verification. The final setpoints are not reset.
     /// Once playback starts, cancellation or failure always triggers a shutdown attempt.
     /// Await completion to check whether shutdown was confirmed.
     /// </remarks>
@@ -34,23 +69,13 @@ public sealed partial class Dc310s
     /// <exception cref="OperationCanceledException">Playback was canceled.</exception>
     /// <exception cref="IOException">Shutdown could not be confirmed. Check the output on the device.</exception>
     public async Task PlayWaveformAsync(IEnumerable<WaveformStep> steps, bool keepOutputOn = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Action<int, WaveformStep>? stepStarted = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
         cancellationToken.ThrowIfCancellationRequested();
+        // Play the same steps we validated even if the caller changes the collection.
         var plan = steps.ToArray();
-        if (plan.Length == 0)
-            throw new ArgumentException("A waveform must contain at least one step.", nameof(steps));
-
-        foreach (var step in plan)
-        {
-            ValidateVoltage(step.Volts);
-            ValidateCurrent(step.Amps);
-            if (step.Duration < TimeSpan.FromMilliseconds(1) ||
-                step.Duration > TimeSpan.FromMilliseconds(uint.MaxValue - 1))
-                throw new ArgumentOutOfRangeException(nameof(steps), step.Duration,
-                    "Use a step duration from 1 to 4,294,967,294 milliseconds.");
-        }
+        ValidateWaveform(plan);
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var run = new Playback(stop);
@@ -58,15 +83,19 @@ public sealed partial class Dc310s
         Exception? failure = null;
         try
         {
-            for (var i = 0; i < plan.Length; i++)
+            WaveformStep? active = null;
+            for (var index = 0; index < plan.Length; index++)
             {
-                ApplyStep(plan, i, stop.Token);
-                await Task.Delay(plan[i].Duration, stop.Token).ConfigureAwait(false);
+                active = ApplyStep(plan[index], active, stop.Token);
+                var hold = Task.Delay(plan[index].Duration, stop.Token);
+                stepStarted?.Invoke(index, active.Value);
+                await hold.ConfigureAwait(false);
             }
         }
         catch (Exception error)
         {
             failure = error;
+            stop.Cancel(); // A failed callback may leave a delay pending.
             throw;
         }
         finally
@@ -103,31 +132,34 @@ public sealed partial class Dc310s
         }
     }
 
-    private void ApplyStep(WaveformStep[] steps, int index, CancellationToken token)
+    private WaveformStep ApplyStep(WaveformStep step, WaveformStep? previous, CancellationToken token)
     {
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
-            var step = steps[index];
             // Lower the voltage setpoint before raising the current limit.
-            if (index > 0 && step.Volts < steps[index - 1].Volts && step.Amps > steps[index - 1].Amps)
+            if (step.Volts < previous?.Volts && step.Amps > previous?.Amps)
             {
-                WriteVoltage(step.Volts);
+                WriteVoltage(step.Volts.Value);
                 token.ThrowIfCancellationRequested();
-                WriteCurrent(step.Amps);
+                WriteCurrent(step.Amps.Value);
             }
             else
             {
-                WriteCurrent(step.Amps);
+                if (step.Amps is { } amps)
+                    WriteCurrent(amps);
                 token.ThrowIfCancellationRequested();
-                WriteVoltage(step.Volts);
+                if (step.Volts is { } volts)
+                    WriteVoltage(volts);
             }
 
-            if (index == 0)
+            if (previous is null)
             {
                 token.ThrowIfCancellationRequested();
                 SetOutputAndVerify(true);
             }
+            token.ThrowIfCancellationRequested();
+            return new WaveformStep(step.Volts ?? previous?.Volts, step.Amps ?? previous?.Amps, step.Duration);
         }
     }
 

@@ -33,8 +33,8 @@ public sealed class WaveformTests
     [Test]
     public async Task KeepOutputOnLeavesLastStepEnabledEvenAfterDispose()
     {
-        WaveformStep[] steps = [_step, _step with { Volts = 2m }];
-        var port = new ScriptedPort(_identity, "32", "10.2", "0", "0.1", "1", "1", "0.1", "2")
+        WaveformStep[] steps = [_step, new(_step.Duration, volts: 2m)];
+        var port = new ScriptedPort(_identity, "32", "10.2", "0", "0.1", "1", "1", "2")
         {
             CommandWritten = command =>
             {
@@ -48,8 +48,100 @@ public sealed class WaveformTests
         await Assert.That(port.Commands).IsEquivalentTo([
             "open", "*IDN?", "VOLTage:LIMit?", "CURRent:LIMit?", "OUTPut?",
             "CURRent 0.100", "CURRent?", "VOLTage 1.000", "VOLTage?", "OUTPut 1", "OUTPut?",
-            "CURRent 0.100", "CURRent?", "VOLTage 2.000", "VOLTage?", "dispose"
+            "VOLTage 2.000", "VOLTage?", "dispose"
         ], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task WritesEverySpecifiedSetpointIncludingRepeatsAndZero()
+    {
+        var port = new ScriptedPort(_identity, "32", "10.2", "0", "0.1", "1", "1",
+            "2", "0.2", "0.2", "2", "0", "0", "OFF");
+        using var supply = new Dc310s(port);
+        var hold = _step.Duration;
+        WaveformStep[] steps =
+        [
+            _step,
+            new(hold, volts: 2m),
+            new(hold, amps: 0.2m),
+            new(2m, 0.2m, hold),
+            new(hold, volts: 0m),
+            new(hold, amps: 0m)
+        ];
+        await supply.PlayWaveformAsync(steps);
+
+        await Assert.That(steps[1].Amps).IsNull();
+        await Assert.That(steps[2].Volts).IsNull();
+        await Assert.That(port.Commands).IsEquivalentTo([
+            "open", "*IDN?", "VOLTage:LIMit?", "CURRent:LIMit?", "OUTPut?",
+            "CURRent 0.100", "CURRent?", "VOLTage 1.000", "VOLTage?", "OUTPut 1", "OUTPut?",
+            "VOLTage 2.000", "VOLTage?", "CURRent 0.200", "CURRent?",
+            "CURRent 0.200", "CURRent?", "VOLTage 2.000", "VOLTage?",
+            "VOLTage 0.000", "VOLTage?", "CURRent 0.000", "CURRent?", "OUTPut 0", "OUTPut?"
+        ], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task UsesActiveSetpointsForCallbacksAndWriteOrderAfterPartialSteps()
+    {
+        var port = new ScriptedPort(_identity, "32", "10.2", "0", "0.1", "1", "1",
+            "2", "0.05", "1", "0.1", "OFF");
+        using var supply = new Dc310s(port);
+        var reported = new List<WaveformStep>();
+        await supply.PlayWaveformAsync([
+            _step,
+            new(_step.Duration, volts: 2m),
+            new(_step.Duration, amps: 0.05m),
+            _step
+        ], stepStarted: (_, step) => reported.Add(step));
+
+        await Assert.That(reported).IsEquivalentTo([
+            _step, _step with { Volts = 2m }, _step with { Volts = 2m, Amps = 0.05m }, _step
+        ], CollectionOrdering.Matching);
+        await Assert.That(port.Commands.TakeLast(6)).IsEquivalentTo([
+            "VOLTage 1.000", "VOLTage?", "CURRent 0.100", "CURRent?", "OUTPut 0", "OUTPut?"
+        ], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task CallbackFailureStopsPlaybackAndConfirmsShutdownEvenWithKeepOutputOn()
+    {
+        var port = new ScriptedPort(_identity, "32", "10.2", "0", "0.1", "1", "1", "OFF");
+        using var supply = new Dc310s(port);
+        var playback = supply.PlayWaveformAsync([_hold, _step], keepOutputOn: true,
+            stepStarted: (_, _) => throw new FormatException("Cannot display step."));
+
+        await Assert.That(() => playback.WaitAsync(_timeout)).ThrowsExactly<FormatException>();
+        await Assert.That(port.Commands.TakeLast(4)).IsEquivalentTo([
+            "OUTPut 1", "OUTPut?", "OUTPut 0", "OUTPut?"
+        ], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task WritesBothInitialSetpointsEvenWhenTheyAreZero()
+    {
+        var port = new ScriptedPort(_identity, "32", "10.2", "0", "0", "0", "1", "0");
+        using var supply = new Dc310s(port);
+        await supply.PlayWaveformAsync([new(0m, 0m, _step.Duration)]);
+        await Assert.That(port.Commands).IsEquivalentTo([
+            "open", "*IDN?", "VOLTage:LIMit?", "CURRent:LIMit?", "OUTPut?",
+            "CURRent 0.000", "CURRent?", "VOLTage 0.000", "VOLTage?", "OUTPut 1", "OUTPut?",
+            "OUTPut 0", "OUTPut?"
+        ], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task MissingSetpointsAreRejectedBeforeAccessingDevice()
+    {
+        var port = new ScriptedPort(_identity);
+        using var supply = new Dc310s(port);
+        await Assert.That(() => supply.PlayWaveformAsync([new(_step.Duration, volts: 1m)]))
+            .Throws<ArgumentException>();
+        await Assert.That(() => supply.PlayWaveformAsync([new(_step.Duration, amps: 0.1m)]))
+            .Throws<ArgumentException>();
+        await Assert.That(() => supply.PlayWaveformAsync([_step, new(_step.Duration)]))
+            .Throws<ArgumentException>();
+        await Assert.That(port.Commands).IsEquivalentTo(["open", "*IDN?"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -79,9 +171,9 @@ public sealed class WaveformTests
     }
 
     [Test]
-    [Arguments(5, 1)]
-    [Arguments(2, 3)]
-    public async Task ChecksProtectionLimitsForAllStepsBeforeChangingOutput(int volts, int amps)
+    [Arguments(5, null)]
+    [Arguments(null, 3)]
+    public async Task ChecksProtectionLimitsForAllStepsBeforeChangingOutput(int? volts, int? amps)
     {
         var port = new ScriptedPort(_identity, "5", "2");
         using var supply = new Dc310s(port);
@@ -167,9 +259,9 @@ public sealed class WaveformTests
     [Test]
     public async Task ReadbackMismatchStopsPlaybackAndOverridesKeepOutputOn()
     {
-        var port = new ScriptedPort(_identity, "32", "10.2", "0", "0.1", "1", "1", "0.1", "1.99", "0");
+        var port = new ScriptedPort(_identity, "32", "10.2", "0", "0.1", "1", "1", "1.99", "0");
         using var supply = new Dc310s(port);
-        await Assert.That(() => supply.PlayWaveformAsync([_step, _step with { Volts = 2m }], keepOutputOn: true))
+        await Assert.That(() => supply.PlayWaveformAsync([_step, new(_step.Duration, volts: 2m)], keepOutputOn: true))
             .ThrowsExactly<InvalidOperationException>();
         await Assert.That(port.Commands.TakeLast(4)).IsEquivalentTo([
             "VOLTage 2.000", "VOLTage?", "OUTPut 0", "OUTPut?"
