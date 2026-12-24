@@ -139,10 +139,39 @@ protection thresholds.
 - `SetOutputEnabled(bool enabled)` switches the output on or off.
 
 Each write reads back the setting. Changes take effect immediately when the
-output is on. **Disposing the connection leaves the output unchanged.**
+output is on. Disposing an idle connection leaves the output unchanged.
 If a write fails, the device may already have applied it. Check the output
 at the device before proceeding. Reopen the connection after a communication
 error or timeout.
+
+### Play a waveform
+
+Each step specifies volts, a current limit in amperes and a hold time.
+**Starting playback enables the output.** This example uses the open connection
+from above and returns to 1 V before switching the output off.
+
+```csharp
+WaveformStep[] steps =
+[
+    new(1m, 0.1m, TimeSpan.FromSeconds(5)),
+    new(2m, 0.1m, TimeSpan.FromSeconds(5)),
+    new(1m, 0.1m, TimeSpan.FromSeconds(5))
+];
+
+using var stop = new CancellationTokenSource();
+await supply.PlayWaveformAsync(steps, cancellationToken: stop.Token);
+```
+
+The library checks all steps against the device ranges and protection limits
+before changing the output. It configures the first step with the output off.
+The host times each hold after verifying the settings, so serial communication
+adds to the total playback time. You can read measurements during a hold.
+
+Pass `keepOutputOn: true` to leave the last step active after successful
+playback. Both modes retain the final setpoints. To stop early, call
+`stop.Cancel()` and await the playback task. Cancellation, disposal and
+playback errors trigger a shutdown attempt even with `keepOutputOn: true`.
+If shutdown cannot be confirmed, check the output on the device.
 
 ## Build and run
 
