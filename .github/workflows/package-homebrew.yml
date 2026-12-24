@@ -30,7 +30,7 @@ jobs:
           merge-multiple: true
           path: archives
 
-      - name: Build, install and test the bottle
+      - name: Build, install and test the Homebrew commands side by side
         run: bash .github/homebrew/package.sh build
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -60,7 +60,7 @@ jobs:
           merge-multiple: true
           path: archives
 
-      - name: Generate and verify the formula and OCI image
+      - name: Generate and verify each formula and OCI image
         run: bash .github/homebrew/package.sh merge
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -73,5 +73,5 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: homebrew-formula
-          path: artifacts/psuctl.rb
+          path: artifacts/psuctl*.rb
           if-no-files-found: error

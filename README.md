@@ -18,16 +18,29 @@ winget upgrade --id ThomasFreudenberg.PsuCtl --exact
 
 ### Homebrew (macOS and Linux)
 
-Starting with the first stable release, install `psuctl` from the
-[Homebrew tap](https://github.com/thoemmi/homebrew-tap). Homebrew installs
-a prebuilt package (a bottle) on supported Apple Silicon, Intel Mac,
-Linux ARM64 and Linux x64 systems. Bottles run without the .NET SDK.
+The [Homebrew tap](https://github.com/thoemmi/homebrew-tap) provides
+prebuilt packages (bottles) for Apple silicon, Intel Macs, Linux ARM64 and
+Linux x64. Bottles run without the .NET SDK.
+
+For stable releases, use `psuctl`.
 
 ```sh
 brew install thoemmi/tap/psuctl
 psuctl --version
 brew upgrade psuctl
 ```
+
+To try public previews, install `psuctl-preview`. It also receives every
+stable release. Both commands can be installed side by side.
+
+```sh
+brew install thoemmi/tap/psuctl-preview
+psuctl-preview --version
+brew upgrade psuctl-preview
+```
+
+Each command becomes available with its first release. Use `psuctl-preview`
+in place of `psuctl` in the examples below to run the preview channel.
 
 ### Prebuilt archives
 

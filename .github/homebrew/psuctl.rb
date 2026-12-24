@@ -61,10 +61,10 @@ class Psuctl < Formula
 
     if OS.linux?
       # Native AOT loads ICU dynamically when opening a serial port.
-      (bin/"psuctl").write_env_script libexec/"psuctl",
+      (bin/name).write_env_script libexec/"psuctl",
         LD_LIBRARY_PATH: "#{HOMEBREW_PREFIX}/opt/icu4c/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     else
-      bin.install_symlink libexec/"psuctl"
+      bin.install_symlink libexec/"psuctl" => name
     end
   end
 
@@ -73,11 +73,11 @@ class Psuctl < Formula
       assert_predicate prefix/file, :size?
     end
 
-    reported = shell_output("#{bin}/psuctl --version").strip
+    reported = shell_output("#{bin}/#{name} --version").strip
     assert_equal version.to_s, reported unless version.head?
-    shell_output("#{bin}/psuctl ports")
+    shell_output("#{bin}/#{name} ports")
 
     # Opening a missing port loads the native serial library without using hardware.
-    shell_output("#{bin}/psuctl measure #{testpath}/missing-port 2>&1", 1)
+    shell_output("#{bin}/#{name} measure #{testpath}/missing-port 2>&1", 1)
   end
 end
