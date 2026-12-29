@@ -11,7 +11,7 @@ on:
     paths:
       - THIRD-PARTY-NOTICES.txt
       - assets/psuctl.svg
-      - src/ThomasFreudenberg.PsuCtl.Cli/ThomasFreudenberg.PsuCtl.Cli.csproj
+      - src/ThomasFreudenberg.PsuCtl.Cli/**
       - .github/homebrew/**
       - .github/workflows/package-cli.yml
       - .github/workflows/package-homebrew.yml
@@ -89,7 +89,7 @@ jobs:
 
           # Listing ports alone does not load the native serial library.
           $PSNativeCommandUseErrorActionPreference = $false
-          $errorText = & $cli measure "$PWD/../test/missing-port" 2>&1
+          $errorText = & $cli measure --port "$PWD/../test/missing-port" 2>&1
           if ($LASTEXITCODE -ne 1) {
             throw "Expected a device error (exit 1), got $LASTEXITCODE. $errorText"
           }
