@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Ports;
 using System.Text;
 
@@ -13,15 +14,14 @@ internal interface IScpiPort : IDisposable
     ReadOnlySpan<char> ReadLine();
 }
 
-internal sealed class ScpiPort(string portName) : IScpiPort
+internal sealed class ScpiPort(string portName, TimeSpan timeout) : IScpiPort
 {
-    private const int _timeoutMs = 2000;
     private readonly ScpiLineBuffer _buffer = new();
     private readonly SerialPort _port = new(portName, 115200, Parity.None, 8, StopBits.One)
     {
         Handshake = Handshake.None,
-        ReadTimeout = _timeoutMs,
-        WriteTimeout = _timeoutMs
+        ReadTimeout = (int)timeout.TotalMilliseconds,
+        WriteTimeout = (int)timeout.TotalMilliseconds
     };
 
     public void Open()
@@ -32,7 +32,7 @@ internal sealed class ScpiPort(string portName) : IScpiPort
 
     public void Close() => _port.Close();
     public void WriteLine(ReadOnlySpan<char> command) => _buffer.WriteLine(_port.BaseStream, command);
-    public ReadOnlySpan<char> ReadLine() => _buffer.ReadLine(_port.BaseStream, _timeoutMs);
+    public ReadOnlySpan<char> ReadLine() => _buffer.ReadLine(_port.BaseStream, timeout);
     public void Dispose() => _port.Dispose();
 }
 
@@ -53,19 +53,20 @@ internal sealed class ScpiLineBuffer
         stream.Write(_bytes, 0, length + 1);
     }
 
-    public ReadOnlySpan<char> ReadLine(Stream stream, int timeoutMs)
+    public ReadOnlySpan<char> ReadLine(Stream stream, TimeSpan timeout)
     {
         // Keep one timeout for the entire reply, including fragmented lines.
-        var deadline = Environment.TickCount64 + timeoutMs;
+        var start = Stopwatch.GetTimestamp();
         var length = 0;
         while (true)
         {
             EnsureCapacity(length + 1);
-            var remaining = deadline - Environment.TickCount64;
-            if (remaining <= 0)
+            var remaining = timeout - Stopwatch.GetElapsedTime(start);
+            if (remaining <= TimeSpan.Zero)
                 throw new TimeoutException();
-            if (stream.ReadTimeout != remaining)
-                stream.ReadTimeout = (int)remaining;
+            var milliseconds = (int)Math.Ceiling(remaining.TotalMilliseconds);
+            if (stream.ReadTimeout != milliseconds)
+                stream.ReadTimeout = milliseconds;
 
             var count = stream.Read(_bytes, length, _bytes.Length - length);
             if (count == 0)

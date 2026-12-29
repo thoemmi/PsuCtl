@@ -5,22 +5,29 @@ using ConsoleAppFramework;
 
 namespace ThomasFreudenberg.PsuCtl.Cli;
 
-internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<string, Dc310s> open)
+internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<string, Dc310s> open,
+    Func<IReadOnlyList<DiscoveredDevice>> discover)
 {
     internal static IEnumerable<string> ListPorts(string[] names, bool macOS) =>
         names.Where(name => !macOS || name.StartsWith("/dev/cu.", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal);
 
     /// <summary>List serial ports without opening them.</summary>
-    public int Ports(ConsoleAppContext context)
+    public int Ports(ConsoleAppContext context) =>
+        List(context, static () => ListPorts(SerialPort.GetPortNames(), OperatingSystem.IsMacOS()));
+
+    /// <summary>Probe serial ports with *IDN? and list detected Kiprim DC310S devices.</summary>
+    public int Devices(ConsoleAppContext context) => List(context, () => discover().Select(Describe));
+
+    private int List(ConsoleAppContext context, Func<IEnumerable<string>> lines)
     {
         if (!context.CommandArguments.IsEmpty)
-            return UsageError("The ports command takes no arguments.");
+            return UsageError($"The {context.CommandName} command takes no arguments.");
 
         try
         {
-            foreach (var name in ListPorts(SerialPort.GetPortNames(), OperatingSystem.IsMacOS()))
-                output.Writer.WriteLine(name);
+            foreach (var line in lines())
+                output.Writer.WriteLine(line);
             return 0;
         }
         catch (Exception ex) when (IsDeviceError(ex))
@@ -30,57 +37,57 @@ internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<str
     }
 
     /// <summary>Show device details, output, setpoints, readings and protection limits.</summary>
-    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
-    public int Status([Argument] string port) => WithDevice(port, supply =>
-        output.WriteStatus(port, supply.Identity, supply.ReadOutputEnabled(),
+    /// <param name="port">-p, Serial port. Omit to discover a single DC310S.</param>
+    public int Status(string? port = null) => WithDevice(port, (supply, name) =>
+        output.WriteStatus(name, supply.Identity, supply.ReadOutputEnabled(),
             supply.ReadSettings(), supply.ReadMeasurements()));
 
     /// <summary>Read voltage, current and power once.</summary>
-    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
-    public int Measure([Argument] string port) => WithDevice(port, supply =>
+    /// <param name="port">-p, Serial port. Omit to discover a single DC310S.</param>
+    public int Measure(string? port = null) => WithDevice(port, (supply, _) =>
         output.WriteMeasurements(supply.ReadMeasurements()));
 
     /// <summary>Set and verify the voltage in volts.</summary>
-    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
-    /// <param name="volts">Voltage in volts, from 0 to 30 V in steps of 10 mV.</param>
-    public int SetVoltage([Argument] string port, [Argument] string volts)
+    /// <param name="volts">Voltage from 0 to 30 V in steps of 10 mV.</param>
+    /// <param name="port">-p, Serial port. Omit to discover a single DC310S.</param>
+    public int SetVoltage([Argument] string volts, string? port = null)
     {
         if (!TrySetpoint(volts, 30, 0.01m, out var value))
             return UsageError($"Invalid value '{volts}' for <volts>. Use 0 to 30 in steps of {0.01m}.");
-        return WithDevice(port, supply => supply.SetVoltage(value), $"Voltage set to {value:F2} V.");
+        return WithDevice(port, (supply, _) => supply.SetVoltage(value), $"Voltage set to {value:F2} V.");
     }
 
     /// <summary>Set and verify the current limit in amperes.</summary>
-    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
-    /// <param name="amps">Current limit in amperes, from 0 to 10 A in steps of 1 mA.</param>
-    public int SetCurrent([Argument] string port, [Argument] string amps)
+    /// <param name="amps">Current limit from 0 to 10 A in steps of 1 mA.</param>
+    /// <param name="port">-p, Serial port. Omit to discover a single DC310S.</param>
+    public int SetCurrent([Argument] string amps, string? port = null)
     {
         if (!TrySetpoint(amps, 10, 0.001m, out var value))
             return UsageError($"Invalid value '{amps}' for <amps>. Use 0 to 10 in steps of {0.001m}.");
-        return WithDevice(port, supply => supply.SetCurrent(value), $"Current limit set to {value:F3} A.");
+        return WithDevice(port, (supply, _) => supply.SetCurrent(value), $"Current limit set to {value:F3} A.");
     }
 
     /// <summary>Switch the output on or off and verify its state.</summary>
-    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
     /// <param name="state">Requested output state (on or off).</param>
-    public int Output([Argument] string port, [Argument] string state)
+    /// <param name="port">-p, Serial port. Omit to discover a single DC310S.</param>
+    public int Output([Argument] string state, string? port = null)
     {
         var enabled = state.Equals("on", StringComparison.OrdinalIgnoreCase);
         if (!enabled && !state.Equals("off", StringComparison.OrdinalIgnoreCase))
             return UsageError("Specify on or off.");
-        return WithDevice(port, supply => supply.SetOutputEnabled(enabled), enabled ? "Output is on." : "Output is off.");
+        return WithDevice(port, (supply, _) => supply.SetOutputEnabled(enabled), enabled ? "Output is on." : "Output is off.");
     }
 
     /// <summary>Play a JSON waveform. Enables the output. Press Ctrl+C to stop.</summary>
-    /// <param name="port">Serial port listed by 'psuctl ports'.</param>
-    /// <param name="file">JSON steps with duration. Set volts and amps first, then omit either to keep it.</param>
+    /// <param name="file">JSON waveform file.</param>
+    /// <param name="port">-p, Serial port. Omit to discover a single DC310S.</param>
     /// <param name="keepOutputOn">Leave the output on after successful playback only.</param>
     /// <param name="cancellationToken">Stop playback and switch off the output.</param>
-    public async Task<int> Waveform([Argument] string port, [Argument] string file,
+    public async Task<int> Waveform([Argument] string file, string? port = null,
         bool keepOutputOn = false, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(port) || port.StartsWith('-'))
-            return UsageError("Specify a serial port.");
+        if (InvalidPort(port))
+            return UsageError("Specify a serial port after --port or -p.");
 
         WaveformStep[] steps;
         try
@@ -94,7 +101,7 @@ internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<str
 
         try
         {
-            using var supply = open(port);
+            using var supply = OpenDevice(port, out _);
             var started = false;
             try
             {
@@ -130,17 +137,51 @@ internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<str
         }
     }
 
-    private int WithDevice(string port, Action<Dc310s> action, string? confirmation = null)
+    private static bool InvalidPort(string? port) =>
+        port is not null && (string.IsNullOrWhiteSpace(port) || port.StartsWith('-'));
+
+    private static string Describe(DiscoveredDevice device)
     {
-        if (string.IsNullOrWhiteSpace(port) || port.StartsWith('-'))
-            return UsageError("Specify a serial port.");
+        var (port, id) = device;
+        return $"{port}   {id.Manufacturer} {id.Model}   Serial {id.SerialNumber}   Firmware {id.Firmware}";
+    }
+
+    private Dc310s OpenDevice(string? port, out string name)
+    {
+        if (port is not null)
+        {
+            name = port;
+            return open(port);
+        }
+
+        var devices = discover();
+        if (devices.Count == 0)
+            throw new InvalidOperationException("No Kiprim DC310S found. Use 'psuctl ports' to list ports and --port to select one.");
+        if (devices.Count > 1)
+            throw new InvalidOperationException("Multiple DC310S devices found. Select one with --port or -p." + Environment.NewLine +
+                string.Join(Environment.NewLine, devices.Select(Describe)));
+
+        var device = devices[0];
+        name = device.Port;
+        var supply = open(name);
+        if (supply.Identity == device.Identity)
+            return supply;
+
+        supply.Dispose();
+        throw new IOException($"The device on '{name}' changed after discovery.");
+    }
+
+    private int WithDevice(string? port, Action<Dc310s, string> action, string? confirmation = null)
+    {
+        if (InvalidPort(port))
+            return UsageError("Specify a serial port after --port or -p.");
 
         var changePending = false;
         try
         {
-            using var supply = open(port);
+            using var supply = OpenDevice(port, out var name);
             changePending = confirmation != null;
-            action(supply);
+            action(supply, name);
             changePending = false;
             if (confirmation != null)
                 output.WriteConfirmation(confirmation);

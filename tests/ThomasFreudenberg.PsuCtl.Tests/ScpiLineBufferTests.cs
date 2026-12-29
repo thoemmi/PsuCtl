@@ -4,6 +4,8 @@ namespace ThomasFreudenberg.PsuCtl.Tests;
 
 public sealed class ScpiLineBufferTests
 {
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(2);
+
     [Test]
     [Arguments(256)]
     [Arguments(257)]
@@ -14,11 +16,20 @@ public sealed class ScpiLineBufferTests
         var buffer = new ScpiLineBuffer();
         var reply = new string('A', lineBytes - 2) + "\r";
         using var stream = new ReplyStream(reply + "\n", 37);
-        var actual = buffer.ReadLine(stream, 2000).ToString();
+        var actual = buffer.ReadLine(stream, _timeout).ToString();
         await Assert.That(actual).IsEqualTo(reply);
 
         using var next = new ReplyStream("ON\n");
-        await Assert.That(buffer.ReadLine(next, 2000).ToString()).IsEqualTo("ON");
+        await Assert.That(buffer.ReadLine(next, _timeout).ToString()).IsEqualTo("ON");
+    }
+
+    [Test]
+    public async Task ExpiredTimeoutStopsBeforeReading()
+    {
+        var buffer = new ScpiLineBuffer();
+        using var stream = new ReplyStream("ON\n");
+        await Assert.That(() => { buffer.ReadLine(stream, TimeSpan.Zero); }).Throws<TimeoutException>();
+        await Assert.That(stream.Position).IsEqualTo(0L);
     }
 
     [Test]
@@ -26,7 +37,7 @@ public sealed class ScpiLineBufferTests
     {
         var buffer = new ScpiLineBuffer();
         using var stream = new ReplyStream(new string('A', 32 * 1024) + "\n");
-        await Assert.That(() => { buffer.ReadLine(stream, 2000); }).Throws<InvalidDataException>();
+        await Assert.That(() => { buffer.ReadLine(stream, _timeout); }).Throws<InvalidDataException>();
     }
 
     [Test]
@@ -34,7 +45,7 @@ public sealed class ScpiLineBufferTests
     {
         var buffer = new ScpiLineBuffer();
         using var stream = new ReplyStream("ON\r\nOFF\r\n");
-        await Assert.That(() => { buffer.ReadLine(stream, 2000); }).Throws<InvalidDataException>();
+        await Assert.That(() => { buffer.ReadLine(stream, _timeout); }).Throws<InvalidDataException>();
     }
 
     [Test]
@@ -42,7 +53,7 @@ public sealed class ScpiLineBufferTests
     {
         var buffer = new ScpiLineBuffer();
         using var stream = new ReplyStream("OFF");
-        await Assert.That(() => { buffer.ReadLine(stream, 2000); }).Throws<EndOfStreamException>();
+        await Assert.That(() => { buffer.ReadLine(stream, _timeout); }).Throws<EndOfStreamException>();
     }
 
     [Test]
