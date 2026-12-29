@@ -34,5 +34,6 @@ app.Add("set-voltage", cli.SetVoltage);
 app.Add("set-current", cli.SetCurrent);
 app.Add("output", cli.Output);
 app.Add("waveform", cli.Waveform);
+app.Add("mcp", cli.Mcp);
 await app.RunAsync(args.Length == 0 ? ["--help"] : args);
 return Environment.ExitCode;

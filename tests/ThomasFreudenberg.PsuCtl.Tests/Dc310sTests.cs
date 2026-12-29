@@ -71,6 +71,15 @@ public sealed class Dc310sTests
     }
 
     [Test]
+    public async Task SetpointRangesMatchTheDc310sSpecifications()
+    {
+        var voltage = Dc310s.VoltageRange;
+        var current = Dc310s.CurrentRange;
+        await Assert.That((voltage.Minimum, voltage.Maximum, voltage.Step)).IsEqualTo((0m, 30m, 0.01m));
+        await Assert.That((current.Minimum, current.Maximum, current.Step)).IsEqualTo((0m, 10m, 0.001m));
+    }
+
+    [Test]
     public async Task RejectsOutOfRangeAndOffGridValuesBeforeWriting()
     {
         var port = new ScriptedPort(_identity);

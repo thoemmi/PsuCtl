@@ -69,7 +69,10 @@ class Psuctl < Formula
   end
 
   test do
-    %w[THIRD-PARTY-NOTICES.txt assets/psuctl.svg notices/dotnet-runtime.txt notices/system.io.ports.txt].each do |file|
+    %w[
+      THIRD-PARTY-NOTICES.txt assets/psuctl.svg
+      notices/dotnet-runtime.txt notices/system.io.ports.txt notices/modelcontextprotocol.txt
+    ].each do |file|
       assert_predicate prefix/file, :size?
     end
 

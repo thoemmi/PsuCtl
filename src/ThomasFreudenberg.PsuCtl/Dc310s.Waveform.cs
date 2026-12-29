@@ -3,8 +3,8 @@ using System.Runtime.ExceptionServices;
 namespace ThomasFreudenberg.PsuCtl;
 
 /// <summary>A timed change to the voltage setpoint, current limit or both.</summary>
-/// <param name="Volts">Voltage in volts, from 0 to 30 in steps of 0.01. Null keeps the previous setpoint.</param>
-/// <param name="Amps">Current limit in amperes, from 0 to 10 in steps of 0.001. Null keeps the previous limit.</param>
+/// <param name="Volts">Voltage in volts within <see cref="Dc310s.VoltageRange"/>. Null keeps the previous setpoint.</param>
+/// <param name="Amps">Current limit in amperes within <see cref="Dc310s.CurrentRange"/>. Null keeps the previous limit.</param>
 /// <param name="Duration">Hold time, from 1 to 4,294,967,294 milliseconds.</param>
 public readonly record struct WaveformStep(decimal? Volts, decimal? Amps, TimeSpan Duration)
 {

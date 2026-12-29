@@ -14,6 +14,7 @@ public sealed class CliProcessTests
         await Assert.That(result.StandardOutput).Contains("status");
         await Assert.That(result.StandardOutput).Contains("set-voltage");
         await Assert.That(result.StandardOutput).Contains("waveform");
+        await Assert.That(result.StandardOutput).Contains("mcp");
         await Assert.That(result.StandardError).IsEmpty();
     }
 
@@ -82,6 +83,7 @@ public sealed class CliProcessTests
         [
             ["statuz"], ["statuz", "--version"], ["ports", "extra"], ["ports", "--version", "extra"],
             ["devices", "extra"], ["status", "--unknown"], ["set-voltage"], ["set-current", "1", "--port", ""],
+            ["mcp", "COM3"], ["mcp", "--port", "--allow-control"], ["mcp", "--allow-control", "false"],
             ["status", "--port"], ["measure", "-p"], ["output", "on", "-p", "--unknown"],
             ["output", "on", "--port", "missing-port", "-p", "other-port"],
             ["status", "missing-port"], ["measure", "missing-port"], ["set-voltage", "missing-port", "1"],
