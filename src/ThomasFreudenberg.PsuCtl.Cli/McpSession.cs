@@ -205,11 +205,14 @@ internal sealed class McpSession : IAsyncDisposable
         _stopPlayback?.Dispose();
         _stopPlayback = new CancellationTokenSource();
         var playback = supply.PlayWaveformAsync(steps, cancellationToken: _stopPlayback.Token);
-        // The library verifies the first step before its first delay. Surface startup errors now.
-        if (playback.IsCompleted)
-            await playback;
         _playback = playback;
         _playbackError = null;
+        // The first step can enable the output and fail before the first delay.
+        if (playback.IsCompleted)
+        {
+            ObservePlaybackFailure();
+            await playback;
+        }
         _ownsOutput = false;
         return new StartWaveformResult(steps.Length, GetWaveformStatus());
     }
@@ -219,12 +222,16 @@ internal sealed class McpSession : IAsyncDisposable
         if (_playback is not { IsFaulted: true } failed)
             return;
 
-        // A background exchange can close the connection. Recheck the identity on the next open.
-        _playbackError = failed.Exception!.InnerException!.Message;
+        var error = failed.Exception!.InnerException!;
+        _playbackError = error.Message;
         _playback = null;
+        // A rejected start must not claim an output that was already on.
+        if (error is WaveformShutdownException)
+            _ownsOutput = true;
+
+        // A failed exchange can close the connection. Recheck the identity on the next open.
         _supply?.Dispose();
         _supply = null;
-        _ownsOutput = true; // Shutdown may have failed. Do not lose track of this supply.
     }
 
     private WaveformStatus GetWaveformStatus() => new(_playback switch

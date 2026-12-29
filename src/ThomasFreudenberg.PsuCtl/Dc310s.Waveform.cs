@@ -2,6 +2,13 @@ using System.Runtime.ExceptionServices;
 
 namespace ThomasFreudenberg.PsuCtl;
 
+/// <summary>Waveform playback ended without confirmation that the output is off.</summary>
+public sealed class WaveformShutdownException : IOException
+{
+    internal WaveformShutdownException(Exception innerException)
+        : base("Could not confirm shutdown. Check the output on the power supply.", innerException) { }
+}
+
 /// <summary>A timed change to the voltage setpoint, current limit or both.</summary>
 /// <param name="Volts">Voltage in volts within <see cref="Dc310s.VoltageRange"/>. Null keeps the previous setpoint.</param>
 /// <param name="Amps">Current limit in amperes within <see cref="Dc310s.CurrentRange"/>. Null keeps the previous limit.</param>
@@ -67,7 +74,7 @@ public sealed partial class Dc310s
     /// <exception cref="ArgumentException">The sequence is empty or contains an invalid step.</exception>
     /// <exception cref="InvalidOperationException">Another waveform is running or a write was not verified.</exception>
     /// <exception cref="OperationCanceledException">Playback was canceled.</exception>
-    /// <exception cref="IOException">Shutdown could not be confirmed. Check the output on the device.</exception>
+    /// <exception cref="WaveformShutdownException">Shutdown could not be confirmed. Check the output on the device.</exception>
     public async Task PlayWaveformAsync(IEnumerable<WaveformStep> steps, bool keepOutputOn = false,
         CancellationToken cancellationToken = default, Action<int, WaveformStep>? stepStarted = null)
     {
@@ -213,7 +220,7 @@ public sealed partial class Dc310s
         }
         catch (Exception shutdownError)
         {
-            throw new IOException("Could not confirm shutdown. Check the output on the power supply.",
+            throw new WaveformShutdownException(
                 failure is null ? shutdownError : new AggregateException(failure, shutdownError));
         }
     }

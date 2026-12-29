@@ -202,11 +202,42 @@ public sealed class McpSessionTests
     public async Task WaveformStartupReportsAProtectionErrorBeforeReturningSuccess()
     {
         var port = new ScriptedPort(_identity, "1", "10");
-        await using var session = new McpSession(_ => new Dc310s(port), () => [_first], null, true);
-        await Assert.That((await Call(session, "start_waveform", _steps)).IsError).IsTrue();
+        await using (var session = new McpSession(_ => new Dc310s(port), () => [_first], null, true))
+            await Assert.That((await Call(session, "start_waveform", _steps)).IsError).IsTrue();
         await Assert.That(port.Commands).IsEquivalentTo([
-            "open", "*IDN?", "VOLTage:LIMit?", "CURRent:LIMit?"
+            "open", "*IDN?", "VOLTage:LIMit?", "CURRent:LIMit?", "dispose"
         ], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task FailedWaveformStartupRetriesUnconfirmedShutdownOnDisconnect(bool checkStatus)
+    {
+        // The ON readback says OFF, then the first shutdown readback says ON.
+        var port = new ScriptedPort(_identity, "32", "10.2", "OFF", "0.1", "1", "OFF", "ON");
+        var retry = checkStatus
+            ? new ScriptedPort(_identity, "1", "0.1", "32", "10.2", "1", "0.05", "0.05", "ON", "OFF")
+            : new ScriptedPort(_identity, "OFF");
+        var ports = new Queue<ScriptedPort>([port, retry]);
+        await using (var session = new McpSession(name => name == "COM3" ? new Dc310s(ports.Dequeue()) : throw new Exception(),
+            () => [_first, _second], null, true))
+        {
+            await Result(session, "select_device", """{"port":"COM3"}""");
+            var failure = await Call(session, "start_waveform", _steps);
+            await Assert.That(failure.IsError).IsTrue();
+            await Assert.That(((TextContentBlock)failure.Content.Single()).Text).Contains("Could not confirm shutdown");
+            if (checkStatus)
+            {
+                var status = await Result(session, "get_status");
+                var waveform = status.GetProperty("waveform");
+                await Assert.That(waveform.GetProperty("state").GetString()).IsEqualTo("failed");
+                await Assert.That(waveform.GetProperty("error").GetString()).Contains("Could not confirm shutdown");
+                await Assert.That(status.GetProperty("outputEnabled").GetBoolean()).IsTrue();
+                await Assert.That((await Call(session, "select_device", """{"port":"COM4"}""")).IsError).IsTrue();
+            }
+        }
+        await Assert.That(retry.Commands.TakeLast(3)).IsEquivalentTo(["OUTPut 0", "OUTPut?", "dispose"], CollectionOrdering.Matching);
     }
 
     [Test]
