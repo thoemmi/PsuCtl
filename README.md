@@ -82,11 +82,7 @@ psuctl measure COM3
 and protection limits. `measure` reads voltage, current and power once.
 Both commands leave the output and setpoints unchanged.
 
-On a color terminal, `status` shows readings, setpoints and protection
-limits side by side. The same colors identify voltage, current and power
-in `measure`. Set `NO_COLOR=1` for plain text. Redirected streams, terminals
-narrower than 60 columns and terminals without ANSI or Unicode support
-use plain text automatically. `ports` always prints one port per line.
+The CLI omits colors when you redirect output or set `NO_COLOR=1`.
 
 | Command | Effect |
 | --- | --- |
@@ -103,6 +99,17 @@ If verification fails, check the device before retrying.
 Run `psuctl --help` or `psuctl set-voltage --help` for details. The CLI
 returns `0` on success, `1` for device or communication errors and `2` for
 invalid arguments. Diagnostics go to standard error.
+
+### Waveforms
+
+Save the [example](https://github.com/thoemmi/PsuCtl/blob/main/examples/waveform.json)
+as `waveform.json`. It steps from 1 V to 2 V and back with a 50 mA current limit.
+**Playback turns the output on.** By default, it turns off after the last step.
+Press Ctrl+C to stop early.
+
+```sh
+psuctl waveform COM3 waveform.json
+```
 
 ## .NET library
 
@@ -139,20 +146,18 @@ protection thresholds.
 - `SetOutputEnabled(bool enabled)` switches the output on or off.
 
 Each write reads back the setting. Changes take effect immediately when the
-output is on. **Disposing the connection leaves the output unchanged.**
+output is on. Disposing an idle connection leaves the output unchanged.
 If a write fails, the device may already have applied it. Check the output
 at the device before proceeding. Reopen the connection after a communication
 error or timeout.
 
+For timed voltage and current limit changes, see the
+[`PlayWaveformAsync` example](https://github.com/thoemmi/PsuCtl/blob/main/src/ThomasFreudenberg.PsuCtl/README.md#waveforms).
+
 ## Build and run
 
-Use the .NET 11 SDK and a full Git clone. GitVersion derives versions from
-tags and commit history. A new tag such as `v0.1` automatically publishes
-`0.1.0` to NuGet and attaches the native CLI archives to the GitHub release.
-The next commit on `main` builds `0.2.0-preview.1`. Run **Publish release**
-manually from `main` to create a preview. While the repository is private,
-the workflow stages the NuGet package and creates a draft GitHub release
-with the CLI archives. In a public repository it publishes both directly.
+Use the .NET 11 SDK and a full Git clone so GitVersion can read the tags
+and commit history.
 
 ```sh
 dotnet build

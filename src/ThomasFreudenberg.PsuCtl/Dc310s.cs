@@ -15,15 +15,17 @@ public sealed record DeviceSettings(
     decimal OvervoltageProtection,
     decimal OvercurrentProtection);
 
-/// <summary>A synchronous USB serial connection to a Kiprim DC310S.</summary>
+/// <summary>A USB serial connection to a Kiprim DC310S.</summary>
 /// <remarks>
-/// Multiple threads can safely share one instance. Each call has exclusive access to the
-/// connection for all its commands and replies, including any readback or retry.
+/// Multiple threads can safely share one instance. Each synchronous call and each
+/// waveform step has exclusive access to the connection during its commands and
+/// readbacks. During a hold, reads are allowed and manual changes are rejected,
+/// except that switching the output off stops playback.
 /// <see cref="Dispose"/> waits for an active exchange to finish before closing the port.
 /// Another thread can run between separate calls. Synchronize those calls in your
 /// application if they must run as a single operation.
 /// </remarks>
-public sealed class Dc310s : IDisposable
+public sealed partial class Dc310s : IDisposable
 {
     private readonly IScpiPort _port;
     private readonly Lock _gate = new();
@@ -65,45 +67,91 @@ public sealed class Dc310s : IDisposable
     /// <summary>Sets and verifies the voltage in volts (0 to 30 in steps of 0.01).</summary>
     public void SetVoltage(decimal volts)
     {
-        if (volts is < 0 or > 30 || volts % 0.01m != 0)
-            throw new ArgumentOutOfRangeException(nameof(volts), volts, "Use 0 to 30 V in steps of 0.01 V.");
-
-        SetAndVerify("VOLTage", "VOLTage?", volts);
+        ValidateVoltage(volts);
+        lock (_gate)
+        {
+            EnsureManualControl();
+            WriteVoltage(volts);
+        }
     }
 
     /// <summary>Sets and verifies the current in amperes (0 to 10 in steps of 0.001).</summary>
     public void SetCurrent(decimal amps)
     {
+        ValidateCurrent(amps);
+        lock (_gate)
+        {
+            EnsureManualControl();
+            WriteCurrent(amps);
+        }
+    }
+
+    private void WriteVoltage(decimal volts) => SetAndVerify("VOLTage", "VOLTage?", volts);
+
+    private void WriteCurrent(decimal amps) => SetAndVerify("CURRent", "CURRent?", amps);
+
+    private static void ValidateVoltage(decimal volts)
+    {
+        if (volts is < 0 or > 30 || volts % 0.01m != 0)
+            throw new ArgumentOutOfRangeException(nameof(volts), volts, "Use 0 to 30 V in steps of 0.01 V.");
+    }
+
+    private static void ValidateCurrent(decimal amps)
+    {
         if (amps is < 0 or > 10 || amps % 0.001m != 0)
             throw new ArgumentOutOfRangeException(nameof(amps), amps, "Use 0 to 10 A in steps of 0.001 A.");
-
-        SetAndVerify("CURRent", "CURRent?", amps);
     }
 
     /// <summary>Switches the output and verifies the reported state.</summary>
-    /// <remarks>If verification fails, the output may still be on.</remarks>
+    /// <remarks>Switching off stops an active waveform. If verification fails, the output may still be on.</remarks>
     public void SetOutputEnabled(bool enabled)
     {
-        var actual = Execute(enabled, static (device, turnOn) =>
+        lock (_gate)
         {
-            device._port.WriteLine(turnOn ? "OUTPut 1" : "OUTPut 0");
-            return turnOn ? device.QueryOutput() : device.ConfirmOutputOff();
+            if (!enabled && _waveform is { } run)
+            {
+                StopWaveform(run);
+                return;
+            }
+
+            EnsureManualControl();
+            SetOutputAndVerify(enabled);
+        }
+    }
+
+    private void SetOutputAndVerify(bool enabled, bool reconnect = false)
+    {
+        var actual = Execute((enabled, reconnect), static (device, request) =>
+        {
+            device._port.WriteLine(request.enabled ? "OUTPut 1" : "OUTPut 0");
+            return request.enabled ? device.QueryOutput() : device.ConfirmOutputOff(request.reconnect);
         });
 
         if (actual != enabled)
             throw new InvalidOperationException("The reported output state differs from the requested state.");
     }
 
-    /// <summary>Closes the connection without changing the output or setpoints.</summary>
+    /// <summary>Stops any active waveform, then closes the connection. Otherwise leaves the output unchanged.</summary>
     public void Dispose()
     {
         lock (_gate)
-        {
-            if (_disposed)
-                return;
+            Close();
+    }
 
-            _disposed = true;
-            _port.Dispose();
+    private void Close(Exception? exchangeError = null)
+    {
+        try
+        {
+            if (_waveform is { } run)
+                StopWaveform(run, exchangeError);
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                _disposed = true;
+                _port.Dispose();
+            }
         }
     }
 
@@ -146,10 +194,13 @@ public sealed class Dc310s : IDisposable
             throw new InvalidOperationException($"{command} requested {value}, but the device reported {actual}.");
     }
 
-    private bool ConfirmOutputOff()
+    private bool ConfirmOutputOff(bool reconnect)
     {
         // The DC310S can miss a query immediately after switching off.
         Thread.Sleep(100);
+        if (reconnect)
+            return ReconnectAndQueryOutput();
+
         try
         {
             return QueryOutput();
@@ -157,12 +208,17 @@ public sealed class Dc310s : IDisposable
         catch (TimeoutException)
         {
             // A late reply must not count as confirmation. Never replay the write.
-            _port.Close();
-            if (Connect() != Identity)
-                throw new IOException("The device changed while verifying that the output is off.");
-
-            return QueryOutput();
+            return ReconnectAndQueryOutput();
         }
+    }
+
+    private bool ReconnectAndQueryOutput()
+    {
+        _port.Close();
+        if (Connect() != Identity)
+            throw new IOException("The device changed while verifying that the output is off.");
+
+        return QueryOutput();
     }
 
     private bool QueryOutput()
@@ -207,10 +263,10 @@ public sealed class Dc310s : IDisposable
             {
                 return operation(this, state);
             }
-            catch
+            catch (Exception error)
             {
                 // A failed exchange can leave the next reply out of sync.
-                Dispose();
+                Close(error);
                 throw;
             }
         }
