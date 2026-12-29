@@ -9,6 +9,8 @@ public sealed class PowerSupplyCliTests
 {
     private const string _identity = "KIPRIM,DC310S,TEST123,FV:V5.1.0";
     private const string _portName = "/dev/cu.test";
+    private static readonly DiscoveredDevice _device = new(_portName, new("KIPRIM", "DC310S", "TEST123", "V5.1.0"));
+    private static readonly DiscoveredDevice _other = new("COM4", new("KIPRIM", "DC310S", "TEST456", "V5.1.0"));
 
     [Test]
     public async Task OnlyMacOSFiltersOutDialInPorts()
@@ -19,10 +21,55 @@ public sealed class PowerSupplyCliTests
     }
 
     [Test]
-    public async Task StatusReportsIdentityOutputSettingsMeasurementsAndProtection()
+    public async Task DevicesListsPortsAndIdentitiesWithoutReopeningThem()
+    {
+        var result = Run(cli => cli.Devices(new("devices", ["devices"], default, null, null, 1, -1)),
+            devices: [_device, _other]);
+        await Assert.That(result.Code).IsEqualTo(0);
+        await Assert.That(result.Error).IsEmpty();
+        foreach (var value in new[] { _portName, "COM4", "KIPRIM DC310S", "TEST123", "TEST456", "V5.1.0" })
+            await Assert.That(result.Output).Contains(value);
+    }
+
+    [Test]
+    public async Task MissingDeviceSuggestsCheckingThePorts()
+    {
+        var result = Run(cli => cli.Measure(), devices: []);
+        await Assert.That(result.Code).IsEqualTo(1);
+        await Assert.That(result.Output).IsEmpty();
+        await Assert.That(result.Error).Contains("No Kiprim DC310S found");
+        await Assert.That(result.Error).Contains("psuctl ports");
+    }
+
+    [Test]
+    public async Task AmbiguousWriteListsAllDevicesWithoutOpeningAnyOfThem()
+    {
+        var result = Run(cli => cli.Output("on"), devices: [_device, _other]);
+        await Assert.That(result.Code).IsEqualTo(1);
+        await Assert.That(result.Output).IsEmpty();
+        foreach (var value in new[] { "--port", "-p", _portName, "COM4", "TEST123", "TEST456" })
+            await Assert.That(result.Error).Contains(value);
+        await Assert.That(result.Error).DoesNotContain("Change unconfirmed");
+    }
+
+    [Test]
+    public async Task ReassignedPortStopsBeforeTheFirstWrite()
+    {
+        var port = new ScriptedPort("KIPRIM,DC310S,REPLACEMENT,FV:V5.1.0");
+        var result = Run(cli => cli.Output("on"), port, devices: [_device]);
+        await Assert.That(result.Code).IsEqualTo(1);
+        await Assert.That(result.Error).Contains("changed after discovery");
+        await Assert.That(port.Commands).IsEquivalentTo(["open", "*IDN?", "dispose"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task StatusReportsIdentityOutputSettingsMeasurementsAndProtection(bool specifyPort)
     {
         var port = new ScriptedPort(_identity, "ON", "5.000", "1.000", "32.000", "10.200", "4.990", "0.100", "0.499");
-        var result = Run(cli => cli.Status(_portName), port);
+        var result = specifyPort ? Run(cli => cli.Status(_portName), port)
+            : Run(cli => cli.Status(), port, devices: [_device]);
         await Assert.That(result.Code).IsEqualTo(0);
         await Assert.That(result.Error).IsEmpty();
         foreach (var value in new[] { "KIPRIM DC310S", _portName, "TEST123", "V5.1.0", "Output      on", "5.00 V", "1.000 A",
@@ -36,10 +83,13 @@ public sealed class PowerSupplyCliTests
     }
 
     [Test]
-    public async Task MeasureReadsOnlyTheThreeMeasurementsAndUsesTheCurrentCulture()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task MeasureReadsOnlyTheThreeMeasurementsAndUsesTheCurrentCulture(bool specifyPort)
     {
         var port = new ScriptedPort(_identity, "3.300", "0.100", "0.330");
-        var result = Run(cli => cli.Measure(_portName), port, "de-DE");
+        var result = specifyPort ? Run(cli => cli.Measure(_portName), port, "de-DE")
+            : Run(cli => cli.Measure(), port, "de-DE", devices: [_device]);
         await Assert.That(result.Code).IsEqualTo(0);
         await Assert.That(result.Output.Trim()).IsEqualTo("3,300 V   0,100 A   0,330 W");
         await Assert.That(port.Commands).IsEquivalentTo([
@@ -48,10 +98,13 @@ public sealed class PowerSupplyCliTests
     }
 
     [Test]
-    public async Task VoltageUsesLocalNumbersAndVerifiesTheWrite()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task VoltageUsesLocalNumbersAndVerifiesTheWrite(bool specifyPort)
     {
         var port = new ScriptedPort(_identity, "3.300");
-        var result = Run(cli => cli.SetVoltage(_portName, "3,300"), port, "de-DE");
+        var result = specifyPort ? Run(cli => cli.SetVoltage("3,300", _portName), port, "de-DE")
+            : Run(cli => cli.SetVoltage("3,300"), port, "de-DE", devices: [_device]);
         await Assert.That(result.Code).IsEqualTo(0);
         await Assert.That(result.Output).Contains("3,30 V");
         await Assert.That(port.Commands).IsEquivalentTo([
@@ -60,10 +113,13 @@ public sealed class PowerSupplyCliTests
     }
 
     [Test]
-    public async Task CurrentUsesLocalNumbersAndVerifiesTheWrite()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CurrentUsesLocalNumbersAndVerifiesTheWrite(bool specifyPort)
     {
         var port = new ScriptedPort(_identity, "0.125");
-        var result = Run(cli => cli.SetCurrent(_portName, "0.125"), port);
+        var result = specifyPort ? Run(cli => cli.SetCurrent("0.125", _portName), port)
+            : Run(cli => cli.SetCurrent("0.125"), port, devices: [_device]);
         await Assert.That(result.Code).IsEqualTo(0);
         await Assert.That(result.Output).Contains("0.125 A");
         await Assert.That(port.Commands).IsEquivalentTo([
@@ -72,12 +128,15 @@ public sealed class PowerSupplyCliTests
     }
 
     [Test]
-    [Arguments("on", "1")]
-    [Arguments("OFF", "0")]
-    public async Task OutputReportsTheConfirmedState(string state, string bit)
+    [Arguments("on", "1", false)]
+    [Arguments("OFF", "0", false)]
+    [Arguments("on", "1", true)]
+    [Arguments("OFF", "0", true)]
+    public async Task OutputReportsTheConfirmedState(string state, string bit, bool specifyPort)
     {
         var port = new ScriptedPort(_identity, bit);
-        var result = Run(cli => cli.Output(_portName, state), port);
+        var result = specifyPort ? Run(cli => cli.Output(state, _portName), port)
+            : Run(cli => cli.Output(state), port, devices: [_device]);
         await Assert.That(result.Code).IsEqualTo(0);
         await Assert.That(result.Output.Trim()).IsEqualTo($"Output is {state.ToLowerInvariant()}.");
         await Assert.That(port.Commands).IsEquivalentTo([
@@ -90,7 +149,7 @@ public sealed class PowerSupplyCliTests
     [Arguments("1.001")]
     public async Task InvalidVoltageFailsBeforeOpeningThePort(string value)
     {
-        var result = Run(cli => cli.SetVoltage(_portName, value));
+        var result = Run(cli => cli.SetVoltage(value, _portName));
         await Assert.That(result.Code).IsEqualTo(2);
         await Assert.That(result.Output).IsEmpty();
         await Assert.That(result.Error).IsNotEmpty();
@@ -105,7 +164,7 @@ public sealed class PowerSupplyCliTests
     [Arguments("de-DE", "0,10000000000000000000000000000000001")]
     public async Task InvalidCurrentFailsBeforeOpeningThePort(string culture, string value)
     {
-        var result = Run(cli => cli.SetCurrent(_portName, value), culture: culture);
+        var result = Run(cli => cli.SetCurrent(value, _portName), culture: culture);
         await Assert.That(result.Code).IsEqualTo(2);
         await Assert.That(result.Output).IsEmpty();
         await Assert.That(result.Error).IsNotEmpty();
@@ -115,7 +174,7 @@ public sealed class PowerSupplyCliTests
     public async Task RefusesToEnableAnUnrecognizedSupply()
     {
         var port = new ScriptedPort("KIPRIM,DC605S,TEST123,FV:V5.1.0");
-        var result = Run(cli => cli.Output(_portName, "on"), port);
+        var result = Run(cli => cli.Output("on", _portName), port);
         await Assert.That(result.Code).IsEqualTo(1);
         await Assert.That(result.Output).IsEmpty();
         await Assert.That(result.Error).Contains("DC310S");
@@ -129,7 +188,7 @@ public sealed class PowerSupplyCliTests
     public async Task NeverReportsSuccessWhenOutputOffIsUnconfirmed(string? reply)
     {
         var port = new ScriptedPort(_identity, reply, _identity, null);
-        var result = Run(cli => cli.Output(_portName, "off"), port);
+        var result = Run(cli => cli.Output("off", _portName), port);
         await Assert.That(result.Code).IsEqualTo(1);
         await Assert.That(result.Output).IsEmpty();
         await Assert.That(result.Error).Contains("Change unconfirmed");
@@ -175,19 +234,19 @@ public sealed class PowerSupplyCliTests
     [Test]
     public async Task TerminalConfirmsOnlyVerifiedChangesAndSendsErrorsToStandardError()
     {
-        var confirmed = Run(cli => cli.Output(_portName, "off"), new ScriptedPort(_identity, "OFF"), width: 80);
+        var confirmed = Run(cli => cli.Output("off", _portName), new ScriptedPort(_identity, "OFF"), width: 80);
         await Assert.That(confirmed.Code).IsEqualTo(0);
         await Assert.That(confirmed.Output).Contains("✓");
         await Assert.That(confirmed.Output).Contains("Output is off.");
         await Assert.That(confirmed.Error).IsEmpty();
 
-        var failed = Run(cli => cli.Output(_portName, "off"), new ScriptedPort(_identity, "ON"), width: 80);
+        var failed = Run(cli => cli.Output("off", _portName), new ScriptedPort(_identity, "ON"), width: 80);
         await Assert.That(failed.Code).IsEqualTo(1);
         await Assert.That(failed.Output).IsEmpty();
         await Assert.That(failed.Error).Contains("✗");
         await Assert.That(failed.Error).Contains("Change unconfirmed");
 
-        var invalid = Run(cli => cli.SetCurrent(_portName, "[red]"), width: 80);
+        var invalid = Run(cli => cli.SetCurrent("[red]", _portName), width: 80);
         await Assert.That(invalid.Code).IsEqualTo(2);
         await Assert.That(invalid.Output).IsEmpty();
         await Assert.That(invalid.Error).Contains("[red]");
@@ -201,14 +260,27 @@ public sealed class PowerSupplyCliTests
         """;
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task WaveformReportsEachStepAndActualReadingsInLocalFormat(bool keepOutputOn)
+    public async Task InvalidInputFailsBeforeDiscovery()
+    {
+        await Assert.That(Run(cli => cli.SetVoltage("31")).Code).IsEqualTo(2);
+        await Assert.That(Run(cli => cli.SetCurrent("11")).Code).IsEqualTo(2);
+        await Assert.That(Run(cli => cli.Output("yes")).Code).IsEqualTo(2);
+        var result = await RunWaveform("invalid", specifyPort: false);
+        await Assert.That(result.Code).IsEqualTo(2);
+        await Assert.That(result.Error).Contains("Cannot read waveform");
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task WaveformReportsEachStepAndActualReadingsInLocalFormat(bool keepOutputOn, bool specifyPort)
     {
         var port = new ScriptedPort(_identity, "32", "10.2", "0",
             "0.1", "1", "1", "0.979", "0.032", "0.031",
             "2", "1.992", "0.060", "0.120", keepOutputOn ? "1" : "0");
-        var result = await RunWaveform(_waveform, port, keepOutputOn, width: keepOutputOn ? 80 : null);
+        var result = await RunWaveform(_waveform, port, keepOutputOn, width: keepOutputOn ? 80 : null, specifyPort: specifyPort);
         await Assert.That(result.Code).IsEqualTo(0);
         await Assert.That(result.Error).IsEmpty();
         foreach (var value in new[] { "Step 1/2", "1,00 V", "0,100 A", "0,979 V", "0,032 A", "0,031 W",
@@ -360,7 +432,7 @@ public sealed class PowerSupplyCliTests
 
     private static async Task<(int Code, string Output, string Error)> RunWaveform(
         string json, ScriptedPort? port = null, bool keepOutputOn = false,
-        CancellationToken cancellationToken = default, int? width = null)
+        CancellationToken cancellationToken = default, int? width = null, bool specifyPort = true)
     {
         var path = Path.GetTempFileName();
         try
@@ -370,8 +442,9 @@ public sealed class PowerSupplyCliTests
             using var output = new StringWriter();
             using var error = new StringWriter();
             var cli = new PowerSupplyCli(CreateOutput(output, width), CreateOutput(error, width),
-                name => name == _portName && port != null ? new Dc310s(port) : throw new Exception($"Unexpected port access: {name}"));
-            var code = await cli.Waveform(_portName, path, keepOutputOn, cancellationToken);
+                name => name == _portName && port != null ? new Dc310s(port) : throw new Exception($"Unexpected port access: {name}"),
+                () => !specifyPort && port != null ? [_device] : throw new Exception("Unexpected discovery."));
+            var code = await cli.Waveform(path, specifyPort ? _portName : null, keepOutputOn, cancellationToken);
             return (code, output.ToString(), error.ToString());
         }
         finally
@@ -397,7 +470,7 @@ public sealed class PowerSupplyCliTests
 
     private static (int Code, string Output, string Error) Run(Func<PowerSupplyCli, int> command,
         ScriptedPort? port = null,
-        string culture = "en-US", int? width = null)
+        string culture = "en-US", int? width = null, DiscoveredDevice[]? devices = null)
     {
         var original = CultureInfo.CurrentCulture;
         try
@@ -406,7 +479,8 @@ public sealed class PowerSupplyCliTests
             using var output = new StringWriter();
             using var error = new StringWriter();
             var cli = new PowerSupplyCli(CreateOutput(output, width), CreateOutput(error, width),
-                name => name == _portName && port != null ? new Dc310s(port) : throw new Exception($"Unexpected port access: {name}"));
+                name => name == _portName && port != null ? new Dc310s(port) : throw new Exception($"Unexpected port access: {name}"),
+                () => devices ?? throw new Exception("Unexpected discovery."));
             return (command(cli), output.ToString(), error.ToString());
         }
         finally

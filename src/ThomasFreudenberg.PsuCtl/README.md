@@ -3,14 +3,24 @@
 Read and control a Kiprim DC310S bench power supply over USB serial from .NET 10
 or later.
 
-Connect the rear USB port and pass the port name as the first argument, for
-example `COM3` on Windows or `/dev/cu.usbserial-21120` on macOS. This example
-reads the setpoints and measurements without changing the output.
+Connect the rear USB port. `Dc310s.Discover()` sends `*IDN?` to Windows COM
+ports or common USB serial ports on macOS and Linux, then closes each port.
+To skip discovery, pass a known port such as `COM3` or `/dev/ttyUSB0` to
+`Dc310s.Open`.
 
 ```csharp
 using ThomasFreudenberg.PsuCtl;
 
-using var supply = Dc310s.Open(args[0]);
+var devices = Dc310s.Discover();
+if (devices.Count != 1)
+{
+    Console.Error.WriteLine($"Expected one DC310S, found {devices.Count}.");
+    foreach (var device in devices)
+        Console.WriteLine($"{device.Port}   {device.Identity.SerialNumber}");
+    return;
+}
+
+using var supply = Dc310s.Open(devices[0].Port);
 var settings = supply.ReadSettings();
 var measured = supply.ReadMeasurements();
 Console.WriteLine($"Set: {settings.VoltageSetpoint} V, {settings.CurrentSetpoint} A");

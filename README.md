@@ -67,15 +67,25 @@ Run `psuctl --version` to check the installation.
 
 ### Usage
 
-Connect the rear USB port and run `psuctl ports`. This lists serial ports
-without opening them. On macOS it shows only `/dev/cu.*` names. Replace
-`COM3` below with your port, such as `/dev/cu.usbserial-21120` on macOS or
-`/dev/ttyUSB0` on Linux.
+Connect the rear USB port. If exactly one DC310S responds, you can omit
+the port from every command.
 
 ```sh
-psuctl ports
-psuctl status COM3
-psuctl measure COM3
+psuctl devices
+psuctl status
+psuctl measure
+```
+
+`psuctl devices` lists each responding DC310S with its port and serial number.
+Discovery sends `*IDN?` to Windows COM ports or common USB serial ports on
+macOS and Linux. `psuctl ports` lists ports without opening them.
+
+Use `--port` or `-p` to skip discovery and select a specific supply. This
+replaces the positional port argument from v0.2.
+
+```sh
+psuctl status --port COM3
+psuctl set-voltage 3.30 -p /dev/ttyUSB0
 ```
 
 `status` shows the device identity, output state, setpoints, measured values
@@ -86,10 +96,10 @@ The CLI omits colors when you redirect output or set `NO_COLOR=1`.
 
 | Command | Effect |
 | --- | --- |
-| `psuctl set-voltage COM3 3.30` | Set the voltage to 3.30 V |
-| `psuctl set-current COM3 0.125` | Set the current limit to 125 mA |
-| `psuctl output COM3 on` | Enable the output with the existing setpoints |
-| `psuctl output COM3 off` | Disable the output |
+| `psuctl set-voltage 3.30` | Set the voltage to 3.30 V |
+| `psuctl set-current 0.125` | Set the current limit to 125 mA |
+| `psuctl output on` | Enable the output with the existing setpoints |
+| `psuctl output off` | Disable the output |
 
 Use your system's decimal separator, for example `3,30` on a German system.
 Omit thousands separators. **Changes take effect immediately when the output
@@ -108,7 +118,7 @@ as `waveform.json`. It steps from 1 V to 2 V and back with a 50 mA current limit
 Press Ctrl+C to stop early.
 
 ```sh
-psuctl waveform COM3 waveform.json
+psuctl waveform waveform.json
 ```
 
 ## .NET library
@@ -120,13 +130,20 @@ include preview versions.
 dotnet package add ThomasFreudenberg.PsuCtl
 ```
 
-Use `System.IO.Ports.SerialPort.GetPortNames()` to list ports. Pass the
-selected port name to `Dc310s.Open`.
+`Dc310s.Discover()` returns the port and identity of each responding DC310S.
+If you already know the port, open it directly with `Dc310s.Open("COM3")`.
 
 ```csharp
 using ThomasFreudenberg.PsuCtl;
 
-using var supply = Dc310s.Open(args[0]);
+var devices = Dc310s.Discover();
+if (devices.Count != 1)
+{
+    Console.Error.WriteLine($"Expected one DC310S, found {devices.Count}.");
+    return;
+}
+
+using var supply = Dc310s.Open(devices[0].Port);
 var settings = supply.ReadSettings();
 var measured = supply.ReadMeasurements();
 Console.WriteLine($"{supply.Identity.Model} ({supply.Identity.Firmware})");

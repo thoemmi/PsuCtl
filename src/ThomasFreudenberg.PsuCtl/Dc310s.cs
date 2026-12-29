@@ -36,7 +36,7 @@ public sealed partial class Dc310s : IDisposable
     public static Dc310s Open(string portName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(portName);
-        return new Dc310s(new ScpiPort(portName));
+        return new Dc310s(new ScpiPort(portName, TimeSpan.FromSeconds(2)));
     }
 
     internal Dc310s(IScpiPort port)
