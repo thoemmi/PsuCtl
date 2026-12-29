@@ -3,6 +3,11 @@
 PsuCtl is a .NET library and command-line tool for programmable bench power supplies.
 Both communicate with the Kiprim DC310S over USB serial.
 
+[![CI on main](https://github.com/thoemmi/PsuCtl/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/thoemmi/PsuCtl/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+[![Latest stable CLI release](https://img.shields.io/github/v/release/thoemmi/PsuCtl?label=CLI)](https://github.com/thoemmi/PsuCtl/releases/latest)
+[![NuGet package](https://img.shields.io/nuget/v/ThomasFreudenberg.PsuCtl.svg?label=NuGet)](https://www.nuget.org/packages/ThomasFreudenberg.PsuCtl/)
+[![MIT license](https://img.shields.io/github/license/thoemmi/PsuCtl?label=License&color=yellow)](https://github.com/thoemmi/PsuCtl/blob/main/LICENSE)
+
 ## Command line
 
 ### WinGet (Windows)
