@@ -78,6 +78,6 @@ class Psuctl < Formula
     shell_output("#{bin}/#{name} ports")
 
     # Opening a missing port loads the native serial library without using hardware.
-    shell_output("#{bin}/#{name} measure #{testpath}/missing-port 2>&1", 1)
+    shell_output("#{bin}/#{name} measure --port #{testpath}/missing-port 2>&1", 1)
   end
 end
