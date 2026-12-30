@@ -241,6 +241,42 @@ public sealed class McpSessionTests
     }
 
     [Test]
+    public async Task DisconnectRetriesFailedWaveformShutdownBeforeReportingTheStopError()
+    {
+        var port = new ScriptedPort(_identity, "32", "10.2", "OFF", "0.1", "1", "ON", "ON");
+        var retry = new ScriptedPort(_identity, "OFF");
+        var ports = new Queue<ScriptedPort>([port, retry]);
+        var session = new McpSession(_ => new Dc310s(ports.Dequeue()), () => [_first], null, true);
+        await Result(session, "start_waveform", _steps);
+
+        var error = await Assert.That(() => session.DisposeAsync().AsTask()).ThrowsExactly<IOException>();
+        await Assert.That(error!.InnerException).IsTypeOf<WaveformShutdownException>();
+        await Assert.That(error.Message).Contains("Output is off after retry");
+        await Assert.That(port.Commands.TakeLast(3)).IsEquivalentTo([
+            "OUTPut 0", "OUTPut?", "dispose"
+        ], CollectionOrdering.Matching);
+        await Assert.That(retry.Commands).IsEquivalentTo([
+            "open", "*IDN?", "OUTPut 0", "OUTPut?", "dispose"
+        ], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task DisconnectPreservesBothErrorsWithoutWritingToAReplacementSupply()
+    {
+        var port = new ScriptedPort(_identity, "32", "10.2", "OFF", "0.1", "1", "ON", "ON");
+        var replacement = new ScriptedPort("KIPRIM,DC310S,CHANGED,FV:V5.1.0");
+        var ports = new Queue<ScriptedPort>([port, replacement]);
+        var session = new McpSession(_ => new Dc310s(ports.Dequeue()), () => [_first], null, true);
+        await Result(session, "start_waveform", _steps);
+
+        var error = await Assert.That(() => session.DisposeAsync().AsTask()).ThrowsExactly<IOException>();
+        var errors = (AggregateException)error!.InnerException!;
+        await Assert.That(errors.InnerExceptions[0]).IsTypeOf<WaveformShutdownException>();
+        await Assert.That(errors.InnerExceptions[1].Message).Contains("changed");
+        await Assert.That(replacement.Commands).IsEquivalentTo(["open", "*IDN?", "dispose"], CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task FailedStopDoesNotReportSuccessAndTheOutputCanBeSwitchedOffAgain()
     {
         var port = new ScriptedPort(_identity, "32", "10.2", "OFF", "0.1", "1", "ON", "ON");

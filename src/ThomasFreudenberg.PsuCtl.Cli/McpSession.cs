@@ -309,6 +309,13 @@ internal sealed class McpSession : IAsyncDisposable
         return supply;
     }
 
+    private void ShutDownOwnedOutput()
+    {
+        ObservePlaybackFailure();
+        if (_ownsOutput)
+            SetOutput(false);
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _gate.WaitAsync();
@@ -316,9 +323,21 @@ internal sealed class McpSession : IAsyncDisposable
         {
             if (_playback is { IsCompleted: false } active)
                 await StopWaveformAsync(active);
-            ObservePlaybackFailure();
-            if (_ownsOutput)
-                SetOutput(false);
+            ShutDownOwnedOutput();
+        }
+        catch (WaveformShutdownException stopError)
+        {
+            // On disconnect there is no subsequent tool call to observe the failed stop.
+            try
+            {
+                ShutDownOwnedOutput();
+            }
+            catch (Exception retryError) when (PowerSupplyCli.IsDeviceError(retryError))
+            {
+                throw new IOException($"Could not confirm shutdown after retry. {retryError.Message}",
+                    new AggregateException(stopError, retryError));
+            }
+            throw new IOException("Could not confirm shutdown on the first attempt. Output is off after retry.", stopError);
         }
         finally
         {
