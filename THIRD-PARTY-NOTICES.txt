@@ -1,8 +1,16 @@
 Third-party notices for psuctl
 ==============================
 
-The native CLI includes software from the following projects. The MIT
-license below applies to each of them.
+ModelContextProtocol.Core
+https://github.com/modelcontextprotocol/csharp-sdk
+Copyright (c) 2024-2026 Model Context Protocol a Series of LF Projects, LLC.
+See notices/modelcontextprotocol.txt for the Apache-2.0 and MIT licenses.
+
+The MIT license below applies to the following projects.
+
+Microsoft.Extensions.AI.Abstractions
+https://github.com/dotnet/extensions
+Copyright (c) Microsoft Corporation. All rights reserved.
 
 Spectre.Console and Spectre.Console.Ansi
 https://github.com/spectreconsole/spectre.console

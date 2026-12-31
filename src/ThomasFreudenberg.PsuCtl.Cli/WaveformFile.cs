@@ -3,52 +3,39 @@ using System.Text.Json;
 
 namespace ThomasFreudenberg.PsuCtl.Cli;
 
+internal record struct WaveformStepInput
+{
+    // Omission keeps the previous setpoint. An explicit JSON null is invalid.
+    public decimal? Volts { get; set => field = value ?? throw new JsonException("Expected a number for 'volts'."); }
+    public decimal? Amps { get; set => field = value ?? throw new JsonException("Expected a number for 'amps'."); }
+    public required string Duration { get; set; }
+}
+
 internal static class WaveformFile
 {
     public static WaveformStep[] Read(string path)
     {
         using var stream = File.OpenRead(path);
-        using var json = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowDuplicateProperties = false });
-        var root = json.RootElement;
-        if (root.ValueKind != JsonValueKind.Array)
-            throw new JsonException("Expected an array of waveform steps.");
+        var steps = JsonSerializer.Deserialize(stream, CliJson.Default.WaveformStepInputArray)
+            ?? throw new JsonException("Expected an array of waveform steps.");
+        return Parse(steps);
+    }
 
-        var steps = new WaveformStep[root.GetArrayLength()];
-        var index = 0;
-        foreach (var item in root.EnumerateArray())
+    internal static WaveformStep[] Parse(WaveformStepInput[] input)
+    {
+        var steps = new WaveformStep[input.Length];
+        for (var index = 0; index < input.Length; index++)
         {
-            var number = index + 1;
-            if (item.ValueKind != JsonValueKind.Object)
-                throw new JsonException($"Step {number} must be an object.");
-
-            var volts = ReadNumber(item, "volts", number);
-            var amps = ReadNumber(item, "amps", number);
+            var step = input[index];
             // TimeSpan also accepts "2" as two days. Require hours, minutes and seconds.
-            if (!item.TryGetProperty("duration", out var time) || time.ValueKind != JsonValueKind.String ||
-                time.GetString() is not { } text || text.AsSpan().Count(':') != 2 ||
-                !TimeSpan.TryParseExact(text, "c", CultureInfo.InvariantCulture, out var duration))
-                throw new JsonException($"Step {number} needs a duration like \"00:00:02.500\".");
+            if (step.Duration.AsSpan().Count(':') != 2 ||
+                !TimeSpan.TryParseExact(step.Duration, "c", CultureInfo.InvariantCulture, out var duration))
+                throw new JsonException($"Step {index + 1} needs a duration like \"00:00:02.500\".");
 
-            foreach (var property in item.EnumerateObject())
-            {
-                if (!property.NameEquals("volts") && !property.NameEquals("amps") && !property.NameEquals("duration"))
-                    throw new JsonException($"Unknown property '{property.Name}' in step {number}.");
-            }
-
-            steps[index++] = new WaveformStep(volts, amps, duration);
+            steps[index] = new WaveformStep(step.Volts, step.Amps, duration);
         }
 
         Dc310s.ValidateWaveform(steps);
         return steps;
-    }
-
-    private static decimal? ReadNumber(JsonElement step, string name, int number)
-    {
-        if (!step.TryGetProperty(name, out var value))
-            return null;
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var result))
-            return result;
-
-        throw new JsonException($"Step {number} needs a number for '{name}'.");
     }
 }

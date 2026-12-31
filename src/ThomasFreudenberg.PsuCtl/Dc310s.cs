@@ -15,6 +15,32 @@ public sealed record DeviceSettings(
     decimal OvervoltageProtection,
     decimal OvercurrentProtection);
 
+/// <summary>Supported setpoints for a voltage or current setting.</summary>
+public sealed class SetpointRange
+{
+    internal SetpointRange(decimal minimum, decimal maximum, decimal step) =>
+        (Minimum, Maximum, Step) = (minimum, maximum, step);
+
+    /// <summary>Lowest supported value, inclusive.</summary>
+    public decimal Minimum { get; }
+
+    /// <summary>Highest supported value, inclusive.</summary>
+    public decimal Maximum { get; }
+
+    /// <summary>Increment between consecutive setpoints.</summary>
+    public decimal Step { get; }
+
+    /// <summary>Checks both the bounds and the step size.</summary>
+    public bool Contains(decimal value) => value >= Minimum && value <= Maximum && value % Step == 0;
+
+    internal void Validate(decimal value, string parameterName, string unit)
+    {
+        if (!Contains(value))
+            throw new ArgumentOutOfRangeException(parameterName, value, string.Create(CultureInfo.InvariantCulture,
+                $"Use {Minimum} to {Maximum} {unit} in steps of {Step} {unit}."));
+    }
+}
+
 /// <summary>A USB serial connection to a Kiprim DC310S.</summary>
 /// <remarks>
 /// Multiple threads can safely share one instance. Each synchronous call and each
@@ -30,6 +56,12 @@ public sealed partial class Dc310s : IDisposable
     private readonly IScpiPort _port;
     private readonly Lock _gate = new();
     private bool _disposed;
+
+    /// <summary>Supported voltage setpoints in volts.</summary>
+    public static SetpointRange VoltageRange { get; } = new(0, 30, 0.01m);
+
+    /// <summary>Supported current limits in amperes.</summary>
+    public static SetpointRange CurrentRange { get; } = new(0, 10, 0.001m);
 
     /// <summary>Opens the serial port and verifies the device identity without changing the output.</summary>
     /// <exception cref="InvalidDataException">The device did not identify itself as a Kiprim DC310S.</exception>
@@ -64,7 +96,7 @@ public sealed partial class Dc310s : IDisposable
     /// <summary>Reads whether the output is enabled.</summary>
     public bool ReadOutputEnabled() => Execute(static device => device.QueryOutput());
 
-    /// <summary>Sets and verifies the voltage in volts (0 to 30 in steps of 0.01).</summary>
+    /// <summary>Sets and verifies the voltage in volts. See <see cref="VoltageRange"/> for supported values.</summary>
     public void SetVoltage(decimal volts)
     {
         ValidateVoltage(volts);
@@ -75,7 +107,7 @@ public sealed partial class Dc310s : IDisposable
         }
     }
 
-    /// <summary>Sets and verifies the current in amperes (0 to 10 in steps of 0.001).</summary>
+    /// <summary>Sets and verifies the current limit in amperes. See <see cref="CurrentRange"/> for supported values.</summary>
     public void SetCurrent(decimal amps)
     {
         ValidateCurrent(amps);
@@ -90,17 +122,9 @@ public sealed partial class Dc310s : IDisposable
 
     private void WriteCurrent(decimal amps) => SetAndVerify("CURRent", "CURRent?", amps);
 
-    private static void ValidateVoltage(decimal volts)
-    {
-        if (volts is < 0 or > 30 || volts % 0.01m != 0)
-            throw new ArgumentOutOfRangeException(nameof(volts), volts, "Use 0 to 30 V in steps of 0.01 V.");
-    }
+    private static void ValidateVoltage(decimal volts) => VoltageRange.Validate(volts, nameof(volts), "V");
 
-    private static void ValidateCurrent(decimal amps)
-    {
-        if (amps is < 0 or > 10 || amps % 0.001m != 0)
-            throw new ArgumentOutOfRangeException(nameof(amps), amps, "Use 0 to 10 A in steps of 0.001 A.");
-    }
+    private static void ValidateCurrent(decimal amps) => CurrentRange.Validate(amps, nameof(amps), "A");
 
     /// <summary>Switches the output and verifies the reported state.</summary>
     /// <remarks>Switching off stops an active waveform. If verification fails, the output may still be on.</remarks>

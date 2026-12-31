@@ -52,8 +52,9 @@ internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<str
     /// <param name="port">-p, Serial port. Omit to discover a single DC310S.</param>
     public int SetVoltage([Argument] string volts, string? port = null)
     {
-        if (!TrySetpoint(volts, 30, 0.01m, out var value))
-            return UsageError($"Invalid value '{volts}' for <volts>. Use 0 to 30 in steps of {0.01m}.");
+        var range = Dc310s.VoltageRange;
+        if (!TrySetpoint(volts, range, out var value))
+            return InvalidSetpoint(volts, nameof(volts), range);
         return WithDevice(port, (supply, _) => supply.SetVoltage(value), $"Voltage set to {value:F2} V.");
     }
 
@@ -62,8 +63,9 @@ internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<str
     /// <param name="port">-p, Serial port. Omit to discover a single DC310S.</param>
     public int SetCurrent([Argument] string amps, string? port = null)
     {
-        if (!TrySetpoint(amps, 10, 0.001m, out var value))
-            return UsageError($"Invalid value '{amps}' for <amps>. Use 0 to 10 in steps of {0.001m}.");
+        var range = Dc310s.CurrentRange;
+        if (!TrySetpoint(amps, range, out var value))
+            return InvalidSetpoint(amps, nameof(amps), range);
         return WithDevice(port, (supply, _) => supply.SetCurrent(value), $"Current limit set to {value:F3} A.");
     }
 
@@ -137,6 +139,28 @@ internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<str
         }
     }
 
+    /// <summary>Run a local MCP server over standard input and output. Read-only by default.</summary>
+    /// <param name="port">-p, Restrict the session to this serial port. Omit to discover devices.</param>
+    /// <param name="allowControl">Allow changes to setpoints, output and waveform playback.</param>
+    /// <param name="cancellationToken">Stop the server and release the device.</param>
+    public async Task<int> Mcp(string? port = null, bool allowControl = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (InvalidPort(port))
+            return UsageError("Specify a serial port after --port or -p.");
+
+        try
+        {
+            await using var session = new McpSession(open, discover, port, allowControl);
+            await session.RunAsync(cancellationToken);
+            return 0;
+        }
+        catch (Exception ex) when (IsDeviceError(ex))
+        {
+            return DeviceError(ex);
+        }
+    }
+
     private static bool InvalidPort(string? port) =>
         port is not null && (string.IsNullOrWhiteSpace(port) || port.StartsWith('-'));
 
@@ -199,7 +223,7 @@ internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<str
         return 2;
     }
 
-    private static bool IsDeviceError(Exception ex) => ex is IOException or InvalidDataException or TimeoutException
+    internal static bool IsDeviceError(Exception ex) => ex is IOException or InvalidDataException or TimeoutException
         or UnauthorizedAccessException or InvalidOperationException or ArgumentException;
 
     private int DeviceError(Exception ex, bool changePending = false) => DeviceError(ex.Message, changePending);
@@ -212,13 +236,16 @@ internal sealed class PowerSupplyCli(CliOutput output, CliOutput error, Func<str
         return 1;
     }
 
-    private static bool TrySetpoint(string input, decimal maximum, decimal step, out decimal value)
+    private int InvalidSetpoint(string input, string name, SetpointRange range) =>
+        UsageError($"Invalid value '{input}' for <{name}>. Use {range.Minimum} to {range.Maximum} in steps of {range.Step}.");
+
+    private static bool TrySetpoint(string input, SetpointRange range, out decimal value)
     {
         // Check the original digits before decimal.TryParse can round long inputs.
         var separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
         var point = input.IndexOf(separator, StringComparison.Ordinal);
         var precision = point < 0 ? 0 : input.AsSpan(point + separator.Length).TrimEnd('0').Length;
         return decimal.TryParse(input, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
-            CultureInfo.CurrentCulture, out value) && value >= 0 && value <= maximum && precision <= step.Scale;
+            CultureInfo.CurrentCulture, out value) && precision <= range.Step.Scale && range.Contains(value);
     }
 }

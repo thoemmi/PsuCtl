@@ -311,7 +311,7 @@ public sealed class WaveformTests
             "KIPRIM,DC310S,OTHER,FV:V5.1.0");
         using var supply = new Dc310s(port);
         var playback = supply.PlayWaveformAsync([_step], keepOutputOn: true);
-        await Assert.That(() => playback).Throws<IOException>();
+        await Assert.That(() => playback).Throws<WaveformShutdownException>();
         var error = playback.Exception!.InnerException!;
         await Assert.That(error.InnerException).IsTypeOf<AggregateException>();
         var failures = ((AggregateException)error.InnerException!).InnerExceptions;

@@ -126,6 +126,29 @@ Press Ctrl+C to stop early.
 psuctl waveform waveform.json
 ```
 
+### MCP server
+
+Configure your MCP client to launch `psuctl mcp` over standard input and
+output. By default, the server can only list and select devices, read
+status and take measurements.
+
+```json
+{
+  "mcpServers": {
+    "psuctl": { "command": "psuctl", "args": ["mcp"] }
+  }
+}
+```
+
+One DC310S is selected automatically. For multiple supplies, use
+`list_devices` and `select_device`, or pin the session with `--port COM3`.
+
+**Only add `--allow-control` for a trusted client.** This allows the client
+to change setpoints, switch the output and start or stop waveforms.
+`start_waveform` takes the [example array](examples/waveform.json) as
+`steps`. Use `get_status` to check playback. On normal disconnect, the
+server stops playback and switches off any output it turned on.
+
 ## .NET library
 
 Install the library in a .NET 10 or later project. Add `--prerelease` to

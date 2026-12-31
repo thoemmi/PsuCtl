@@ -76,7 +76,8 @@ jobs:
             $cli = '../test/psuctl'
           }
 
-          foreach ($file in 'THIRD-PARTY-NOTICES.txt', 'assets/psuctl.svg', 'notices/dotnet-runtime.txt', 'notices/system.io.ports.txt') {
+          foreach ($file in 'THIRD-PARTY-NOTICES.txt', 'assets/psuctl.svg', 'notices/dotnet-runtime.txt',
+              'notices/system.io.ports.txt', 'notices/modelcontextprotocol.txt') {
             if (!(Get-Item "../test/$file").Length) {
               throw "Missing or empty file in archive: $file"
             }
