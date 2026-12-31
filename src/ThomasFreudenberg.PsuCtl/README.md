@@ -31,6 +31,30 @@ Use `SetVoltage`, `SetCurrent` and `SetOutputEnabled` to control the supply.
 Changes take effect immediately when the output is on.
 Disposing an idle connection leaves the output unchanged.
 
+### Measurement series
+
+Use `MeasureSeriesAsync` to stream readings as they arrive. One series can
+run per connection, including during waveform playback.
+
+```csharp
+await foreach (var sample in supply.MeasureSeriesAsync(20, TimeSpan.FromMilliseconds(500)))
+{
+    Console.WriteLine($"{sample.Elapsed}  {sample.Volts} V  {sample.Amps} A  {sample.Watts} W");
+    foreach (var change in sample.SetpointChanges)
+        Console.WriteLine($"{change.Elapsed}  {change.Quantity}  {change.From} → {change.To} ({change.Timing})");
+}
+```
+
+The first sample starts immediately. Serial queries and processing can
+extend the interval. Use `Elapsed` for timing and `Utc` for the host timestamp.
+Pass a cancellation token or leave the loop to stop sampling independently
+of playback.
+
+Each sample includes the voltage setpoint, current limit and changes since
+the previous sample. `Command` timestamps a verified write when the host
+sent it. `Observed` marks the first read of a different setting. Changes at
+the front panel between reads can go undetected.
+
 ### Waveforms
 
 `PlayWaveformAsync` enables the output. Set both the voltage and current

@@ -44,7 +44,7 @@ public sealed class SetpointRange
 /// <summary>A USB serial connection to a Kiprim DC310S.</summary>
 /// <remarks>
 /// Multiple threads can safely share one instance. Each synchronous call and each
-/// waveform step has exclusive access to the connection during its commands and
+/// waveform step or series sample has exclusive access during its commands and
 /// readbacks. During a hold, reads are allowed and manual changes are rejected,
 /// except that switching the output off stops playback.
 /// <see cref="Dispose"/> waits for an active exchange to finish before closing the port.
@@ -81,10 +81,14 @@ public sealed partial class Dc310s : IDisposable
     public DeviceIdentity Identity { get; }
 
     /// <summary>Reads voltage, current and power in three consecutive queries.</summary>
-    public Measurements ReadMeasurements() => Execute(static device => new Measurements(
-        device.ReadNumber("MEASure:VOLTage?"),
-        device.ReadNumber("MEASure:CURRent?"),
-        device.ReadNumber("MEASure:POWer?")));
+    public Measurements ReadMeasurements() => Execute(static device =>
+    {
+        var (volts, amps, watts) = device.QueryMeasurements();
+        return new Measurements(volts, amps, watts);
+    });
+
+    private (decimal Volts, decimal Amps, decimal Watts) QueryMeasurements() =>
+        (ReadNumber("MEASure:VOLTage?"), ReadNumber("MEASure:CURRent?"), ReadNumber("MEASure:POWer?"));
 
     /// <summary>Reads the configured voltage, current and protection thresholds.</summary>
     public DeviceSettings ReadSettings() => Execute(static device => new DeviceSettings(
@@ -210,8 +214,13 @@ public sealed partial class Dc310s : IDisposable
             if (!line.TryWrite(CultureInfo.InvariantCulture, $"{request.command} {request.value:F3}", out var length))
                 throw new InvalidOperationException("The setpoint command is too long.");
 
+            var sent = device._series?.Elapsed ?? default;
             device._port.WriteLine(line[..length]);
-            return device.ReadNumber(request.query);
+            var reading = device.ReadNumber(request.query);
+            if (reading == request.value)
+                device._series?.Record(request.command == "VOLTage" ? SetpointQuantity.Voltage : SetpointQuantity.Current,
+                    reading, sent, SetpointTiming.Command);
+            return reading;
         });
 
         if (actual != value)

@@ -14,11 +14,13 @@ internal sealed class McpSession : IAsyncDisposable
     private readonly bool _allowControl;
     private readonly McpTools _tools;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly CancellationTokenSource _disconnect = new();
     private IReadOnlyList<DiscoveredDevice> _devices = [];
     private DiscoveredDevice? _selected;
     private Dc310s? _supply;
     private Task? _playback;
     private CancellationTokenSource? _stopPlayback;
+    private CancellationTokenSource? _stopSeries;
     private string? _playbackError;
     private bool _ownsOutput;
 
@@ -40,20 +42,24 @@ internal sealed class McpSession : IAsyncDisposable
             json.NoArguments, json.StatusResult, _ => ReadStatus());
         _tools.Add("measure", "Read voltage (V), current (A) and power (W) once.",
             json.NoArguments, json.MeasurementResult, _ => Measure());
+        _tools.AddAsync("measure_series", "Record voltage (V), current (A), power (W) and setpoint changes. " +
+            "intervalMs is the requested spacing. Use elapsedMs for actual timing. " +
+            "command marks a verified write, observed marks the first read of a change.",
+            json.MeasureSeriesArguments, json.SeriesResult, MeasureSeriesAsync);
         _tools.Add("set_voltage", "Set and verify the voltage in volts. Takes effect immediately if output is on.",
             json.VoltageSetpoint, json.VoltageSetpoint, SetVoltage, control: true);
         _tools.Add("set_current", "Set and verify the current limit in amperes. Takes effect immediately if output is on.",
             json.CurrentLimit, json.CurrentLimit, SetCurrent, control: true);
         _tools.AddAsync("set_output", "Switch the electrical output on or off. Switching off also stops playback.",
-            json.SetOutputArguments, json.OutputResult, args => SetOutputAsync(args.Enabled), control: true);
+            json.SetOutputArguments, json.OutputResult, (args, _) => SetOutputAsync(args.Enabled), control: true);
         _tools.AddAsync("start_waveform", "Start playback and enable the output. The first step needs both setpoints. " +
             "Later steps can omit one. Check get_status for progress. Output turns off at the end.",
-            json.StartWaveformArguments, json.StartWaveformResult, args => StartWaveformAsync(args.Steps), control: true);
+            json.StartWaveformArguments, json.StartWaveformResult, (args, _) => StartWaveformAsync(args.Steps), control: true);
         _tools.AddAsync("stop_waveform", "Stop the active waveform and wait for confirmation that the output is off.",
-            json.NoArguments, json.OutputResult, _ => StopWaveformAsync(), control: true);
+            json.NoArguments, json.OutputResult, (_, _) => StopWaveformAsync(), control: true);
     }
 
-    public async Task RunAsync(CancellationToken cancellationToken)
+    public async Task RunAsync(CancellationToken cancellationToken, ITransport? transport = null)
     {
         var options = new McpServerOptions
         {
@@ -66,15 +72,23 @@ internal sealed class McpSession : IAsyncDisposable
                 // Bind the entire arguments object once, without reassembling the SDK's dictionary of JsonElements.
                 CallToolHandler = (context, token) => CallAsync(context.Params?.Name ??
                     throw new McpProtocolException("Missing tool parameters.", McpErrorCode.InvalidParams),
-                    context.JsonRpcRequest.Params?["arguments"], token)
+                    context.JsonRpcRequest.Params?["arguments"], token,
+                    context.Params.ProgressToken is { } progressToken
+                        ? (done, total, ct) => context.Server.NotifyProgressAsync(progressToken,
+                            new ProgressNotificationValue { Progress = done, Total = total }, cancellationToken: ct)
+                        : null)
             }
         };
 
-        await using var transport = new StdioServerTransport(options);
-        await using var server = McpServer.Create(transport, options);
+        await using var connection = transport ?? new StdioServerTransport(options);
+        await using var server = McpServer.Create(connection, options);
         try
         {
-            await server.RunAsync(cancellationToken);
+            // The SDK waits for in-flight calls on EOF. Cancel long sampling delays before it drains them.
+            var running = server.RunAsync(cancellationToken);
+            await Task.WhenAny(running, connection.MessageReader.Completion);
+            _disconnect.Cancel();
+            await running;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -82,15 +96,17 @@ internal sealed class McpSession : IAsyncDisposable
         }
     }
 
-    internal async ValueTask<CallToolResult> CallAsync(string name, JsonNode? arguments, CancellationToken token = default)
+    internal async ValueTask<CallToolResult> CallAsync(string name, JsonNode? arguments, CancellationToken token = default,
+        Func<int, int, CancellationToken, Task>? reportProgress = null)
     {
         // Serialize selection and device operations, but never hold the gate during a waveform hold.
         await _gate.WaitAsync(token);
         try
         {
+            _disconnect.Token.ThrowIfCancellationRequested();
             ObservePlaybackFailure();
             token.ThrowIfCancellationRequested();
-            var json = await _tools.InvokeAsync(name, arguments);
+            var json = await _tools.InvokeAsync(name, arguments, new ToolCall(token, reportProgress));
             return new CallToolResult
             {
                 Content = [new TextContentBlock { Text = json.GetRawText() }],
@@ -99,9 +115,9 @@ internal sealed class McpSession : IAsyncDisposable
         }
         catch (Exception ex) when (PowerSupplyCli.IsDeviceError(ex) || ex is JsonException)
         {
-            if (name is not ("list_devices" or "select_device") &&
-                ex is IOException or InvalidDataException or TimeoutException or UnauthorizedAccessException or ObjectDisposedException)
+            if (name is not ("list_devices" or "select_device" or "measure_series") && IsConnectionError(ex))
             {
+                _stopSeries?.Cancel();
                 _supply?.Dispose();
                 _supply = null;
             }
@@ -116,6 +132,9 @@ internal sealed class McpSession : IAsyncDisposable
             _gate.Release();
         }
     }
+
+    private static bool IsConnectionError(Exception ex) =>
+        ex is IOException or InvalidDataException or TimeoutException or UnauthorizedAccessException or ObjectDisposedException;
 
     private DeviceListResult ListDevices()
     {
@@ -136,6 +155,8 @@ internal sealed class McpSession : IAsyncDisposable
             GetDevice();
             return new SelectionResult(candidate.Port);
         }
+        if (_stopSeries is not null)
+            throw new InvalidOperationException("Finish or cancel the measurement series before changing devices.");
         if (_ownsOutput || _playback is { IsCompletedSuccessfully: false, IsCanceled: false })
             throw new InvalidOperationException("Switch off the output or stop the waveform before changing devices.");
 
@@ -159,6 +180,74 @@ internal sealed class McpSession : IAsyncDisposable
     {
         var readings = GetDevice().ReadMeasurements();
         return new MeasurementResult(_selected!.Port, readings.Volts, readings.Amps, readings.Watts);
+    }
+
+    private async ValueTask<SeriesResult> MeasureSeriesAsync(MeasureSeriesArguments args, ToolCall call)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(args.Count, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(args.Count, MeasureSeriesArguments._maxCount);
+        ArgumentOutOfRangeException.ThrowIfLessThan(args.IntervalMs, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(args.IntervalMs, MeasureSeriesArguments._maxIntervalMs);
+        if (_stopSeries is not null)
+            throw new InvalidOperationException("A measurement series is already running.");
+
+        var supply = GetDevice();
+        var port = _selected!.Port;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(call.Token, _disconnect.Token);
+        _stopSeries = stop;
+        // Pin this connection, but let other tools stop playback or switch off between samples.
+        _gate.Release();
+        var failed = false;
+        try
+        {
+            var samples = new SeriesSample[args.Count];
+            var changes = new List<SeriesChange>();
+            SeriesSetpoints initial = default;
+            var completed = 0;
+            var lastProgress = TimeSpan.Zero;
+            var interval = TimeSpan.FromMilliseconds(args.IntervalMs);
+            await foreach (var sample in supply.MeasureSeriesAsync(args.Count, interval, stop.Token))
+            {
+                if (completed == 0)
+                    initial = new SeriesSetpoints(sample.VoltageSetpoint, sample.CurrentSetpoint);
+                samples[completed++] = new SeriesSample(sample.Utc, sample.Elapsed.TotalMilliseconds,
+                    sample.Volts, sample.Amps, sample.Watts);
+                foreach (var change in sample.SetpointChanges)
+                    changes.Add(new SeriesChange(sample.Utc - sample.Elapsed + change.Elapsed,
+                        change.Elapsed.TotalMilliseconds, change.Quantity, change.From, change.To, change.Timing));
+
+                if (call.ReportProgress is not null && (completed == 1 || completed == args.Count ||
+                    sample.Elapsed - lastProgress >= TimeSpan.FromMilliseconds(250)))
+                {
+                    try
+                    {
+                        await call.ReportProgress(completed, args.Count, stop.Token);
+                    }
+                    catch (Exception ex) when (IsConnectionError(ex))
+                    {
+                        // A broken MCP transport does not invalidate the serial connection.
+                        throw new InvalidOperationException("Could not report measurement progress.", ex);
+                    }
+                    lastProgress = sample.Elapsed;
+                }
+            }
+            return new SeriesResult(port, initial, samples, changes);
+        }
+        catch (Exception ex) when (IsConnectionError(ex))
+        {
+            failed = true;
+            throw;
+        }
+        finally
+        {
+            await _gate.WaitAsync();
+            _stopSeries = null;
+            if (failed && _supply == supply)
+            {
+                supply.Dispose();
+                _supply = null;
+            }
+        }
     }
 
     private VoltageSetpoint SetVoltage(VoltageSetpoint voltage)
@@ -230,6 +319,7 @@ internal sealed class McpSession : IAsyncDisposable
             _ownsOutput = true;
 
         // A failed exchange can close the connection. Recheck the identity on the next open.
+        _stopSeries?.Cancel();
         _supply?.Dispose();
         _supply = null;
     }
@@ -321,6 +411,7 @@ internal sealed class McpSession : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
+            _disconnect.Cancel();
             if (_playback is { IsCompleted: false } active)
                 await StopWaveformAsync(active);
             ShutDownOwnedOutput();
@@ -342,8 +433,10 @@ internal sealed class McpSession : IAsyncDisposable
         finally
         {
             _stopPlayback?.Dispose();
+            _disconnect.Dispose();
             _supply?.Dispose();
-            _gate.Dispose();
+            // A canceled series must still be able to finish its cleanup.
+            _gate.Release();
         }
     }
 }

@@ -143,6 +143,11 @@ status and take measurements.
 One DC310S is selected automatically. For multiple supplies, use
 `list_devices` and `select_device`, or pin the session with `--port COM3`.
 
+Use `measure` for one reading or call `measure_series` with
+`{"count": 20, "intervalMs": 500}` to record voltage, current, power and
+setpoint changes. Clients can request progress updates and cancel the
+recording. Use each sample's `elapsedMs` for the actual timing.
+
 **Only add `--allow-control` for a trusted client.** This allows the client
 to change setpoints, switch the output and start or stop waveforms.
 `start_waveform` takes the [example array](examples/waveform.json) as
@@ -196,8 +201,8 @@ If a write fails, the device may already have applied it. Check the output
 at the device before proceeding. Reopen the connection after a communication
 error or timeout.
 
-For timed voltage and current limit changes, see the
-[`PlayWaveformAsync` example](https://github.com/thoemmi/PsuCtl/blob/main/src/ThomasFreudenberg.PsuCtl/README.md#waveforms).
+See the library examples for [measurement series](https://github.com/thoemmi/PsuCtl/blob/main/src/ThomasFreudenberg.PsuCtl/README.md#measurement-series)
+and [waveforms](https://github.com/thoemmi/PsuCtl/blob/main/src/ThomasFreudenberg.PsuCtl/README.md#waveforms).
 
 ## Build and run
 
