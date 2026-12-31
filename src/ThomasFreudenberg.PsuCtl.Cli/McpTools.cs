@@ -7,17 +7,19 @@ using ModelContextProtocol.Protocol;
 
 namespace ThomasFreudenberg.PsuCtl.Cli;
 
+internal readonly record struct ToolCall(CancellationToken Token, Func<int, int, CancellationToken, Task>? ReportProgress);
+
 internal sealed class McpTools(bool allowControl)
 {
-    private readonly Dictionary<string, Func<JsonNode, ValueTask<JsonElement>>> _handlers = [];
+    private readonly Dictionary<string, Func<JsonNode, ToolCall, ValueTask<JsonElement>>> _handlers = [];
     public List<Tool> Definitions { get; } = [];
 
     public void Add<TInput, TOutput>(string name, string description, JsonTypeInfo<TInput> input,
         JsonTypeInfo<TOutput> output, Func<TInput, TOutput> call, bool control = false) =>
-        AddAsync(name, description, input, output, args => ValueTask.FromResult(call(args)), control);
+        AddAsync(name, description, input, output, (args, _) => ValueTask.FromResult(call(args)), control);
 
     public void AddAsync<TInput, TOutput>(string name, string description, JsonTypeInfo<TInput> input,
-        JsonTypeInfo<TOutput> output, Func<TInput, ValueTask<TOutput>> call, bool control = false)
+        JsonTypeInfo<TOutput> output, Func<TInput, ToolCall, ValueTask<TOutput>> call, bool control = false)
     {
         if (control && !allowControl)
             return;
@@ -30,19 +32,19 @@ internal sealed class McpTools(bool allowControl)
             OutputSchema = Schema(output),
             Annotations = new ToolAnnotations { ReadOnlyHint = !control, DestructiveHint = control, OpenWorldHint = false }
         });
-        _handlers.Add(name, async arguments =>
+        _handlers.Add(name, async (arguments, context) =>
         {
             var args = arguments.Deserialize(input) ?? throw new JsonException("Tool arguments must be an object.");
-            return JsonSerializer.SerializeToElement(await call(args), output);
+            return JsonSerializer.SerializeToElement(await call(args, context), output);
         });
     }
 
-    public ValueTask<JsonElement> InvokeAsync(string name, JsonNode? arguments)
+    public ValueTask<JsonElement> InvokeAsync(string name, JsonNode? arguments, ToolCall context)
     {
         if (!_handlers.TryGetValue(name, out var call))
             throw new McpProtocolException($"Unknown or disabled tool '{name}'. Control requires --allow-control.",
                 McpErrorCode.InvalidParams);
-        return call(arguments ?? new JsonObject());
+        return call(arguments ?? new JsonObject(), context);
     }
 
     private static readonly JsonSchemaExporterOptions _schemaOptions = new()
@@ -65,6 +67,13 @@ internal sealed class McpTools(bool allowControl)
 
         if (type == typeof(SelectDeviceArguments))
             properties["port"]!["minLength"] = 1;
+        if (type == typeof(MeasureSeriesArguments))
+        {
+            properties["count"]!["minimum"] = 1;
+            properties["count"]!["maximum"] = MeasureSeriesArguments._maxCount;
+            properties["intervalMs"]!["minimum"] = 1;
+            properties["intervalMs"]!["maximum"] = MeasureSeriesArguments._maxIntervalMs;
+        }
         if (type == typeof(VoltageSetpoint) || type == typeof(WaveformStepInput))
             Setpoint(properties["volts"]!, Dc310s.VoltageRange);
         if (type == typeof(CurrentLimit) || type == typeof(WaveformStepInput))

@@ -1,3 +1,4 @@
+using System.IO.Pipelines;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Client;
@@ -29,7 +30,7 @@ public sealed class McpSessionTests
             Arguments = args
         }), cancellationToken: timeout.Token);
         var tools = await client.ListToolsAsync(cancellationToken: timeout.Token);
-        List<string> expected = ["list_devices", "select_device", "get_status", "measure"];
+        List<string> expected = ["list_devices", "select_device", "get_status", "measure", "measure_series"];
         if (control)
             expected.AddRange(["set_voltage", "set_current", "set_output", "start_waveform", "stop_waveform"]);
         await Assert.That(tools.Select(tool => tool.Name)).IsEquivalentTo(expected);
@@ -39,6 +40,19 @@ public sealed class McpSessionTests
             await Assert.That(tool.InputSchema.GetProperty("additionalProperties").GetBoolean()).IsFalse();
             await Assert.That(tool.OutputSchema?.GetProperty("type").GetString()).IsEqualTo("object");
         }
+
+        var series = tools.Single(t => t.Name == "measure_series").ProtocolTool;
+        await Assert.That(series.Annotations!.ReadOnlyHint).IsTrue();
+        var input = series.InputSchema.GetProperty("properties");
+        await Assert.That(input.GetProperty("count").GetProperty("maximum").GetInt32()).IsEqualTo(1000);
+        await Assert.That(input.GetProperty("intervalMs").GetProperty("maximum").GetInt32()).IsEqualTo(60000);
+        var output = series.OutputSchema!.Value.GetProperty("properties");
+        var sample = output.GetProperty("samples").GetProperty("items");
+        await Assert.That(sample.GetProperty("required").EnumerateArray().Select(p => p.GetString()!))
+            .IsEquivalentTo(["utc", "elapsedMs", "volts", "amps", "watts"]);
+        var changes = output.GetProperty("setpointChanges").GetProperty("items").GetProperty("properties");
+        await Assert.That(changes.GetProperty("timing").GetProperty("enum").EnumerateArray().Select(p => p.GetString()!))
+            .IsEquivalentTo(["command", "observed"]);
 
         if (!control)
             return;
@@ -137,6 +151,13 @@ public sealed class McpSessionTests
 
     [Test]
     [Arguments("get_status", """{"extra":true}""")]
+    [Arguments("measure_series", """{"count":1}""")]
+    [Arguments("measure_series", """{"intervalMs":1}""")]
+    [Arguments("measure_series", """{"count":"1","intervalMs":5}""")]
+    [Arguments("measure_series", """{"count":0,"intervalMs":1}""")]
+    [Arguments("measure_series", """{"count":1001,"intervalMs":1}""")]
+    [Arguments("measure_series", """{"count":1,"intervalMs":0}""")]
+    [Arguments("measure_series", """{"count":1,"intervalMs":60001}""")]
     [Arguments("select_device", """{"port":null}""")]
     [Arguments("set_output", "{}")]
     [Arguments("set_output", """{"enabled":null}""")]
@@ -312,6 +333,138 @@ public sealed class McpSessionTests
             }
         }
         await Assert.That(port.Commands.TakeLast(3)).IsEquivalentTo(["OUTPut 0", "OUTPut?", "dispose"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task ReadOnlySeriesReportsProgressAndObservedChanges()
+    {
+        var port = new ScriptedPort(_identity, "2", "0.1", "2.01", "0.05", "0.1", "1", "0.1", "1.25", "0.04", "0.05");
+        await using var session = new McpSession(_ => new Dc310s(port), () => [_first], null, false);
+        var progress = new List<(int, int)>();
+        var result = await session.CallAsync("measure_series", JsonNode.Parse("""{"count":2,"intervalMs":1}"""),
+            reportProgress: (done, total, _) =>
+            {
+                progress.Add((done, total));
+                return Task.CompletedTask;
+            });
+        await Assert.That(progress).IsEquivalentTo([(1, 2), (2, 2)], CollectionOrdering.Matching);
+        var series = result.StructuredContent!.Value;
+        await Assert.That(series.GetProperty("port").GetString()).IsEqualTo("COM3");
+        await Assert.That(series.GetProperty("initialSetpoints").GetProperty("volts").GetDecimal()).IsEqualTo(2m);
+        var samples = series.GetProperty("samples");
+        await Assert.That(samples.GetArrayLength()).IsEqualTo(2);
+        await Assert.That(samples[1].GetProperty("volts").GetDecimal()).IsEqualTo(1.25m);
+        var change = series.GetProperty("setpointChanges").EnumerateArray().Single();
+        await Assert.That(change.GetProperty("quantity").GetString()).IsEqualTo("voltage");
+        await Assert.That(change.GetProperty("timing").GetString()).IsEqualTo("observed");
+        await Assert.That(change.GetProperty("to").GetDecimal()).IsEqualTo(1m);
+        await Assert.That(change.GetProperty("utc").GetDateTimeOffset() <= samples[1].GetProperty("utc").GetDateTimeOffset()).IsTrue();
+        await Assert.That(port.Commands.Skip(1).All(c => c.EndsWith('?'))).IsTrue();
+    }
+
+    [Test]
+    public async Task SeriesPinsTheDeviceAndRecordsWaveformCommandsWithoutBlockingStop()
+    {
+        var port = new ScriptedPort(_identity, "2", "0.1", "2", "0", "0",
+            "32", "10.2", "OFF", "0.1", "1", "ON", "OFF", "1", "0.1", "0", "0", "0");
+        await using var session = new McpSession(_ => new Dc310s(port), () => [_first, _second], null, true);
+        await Result(session, "select_device", """{"port":"COM3"}""");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var args = JsonNode.Parse("""{"count":2,"intervalMs":1}""");
+        var result = await session.CallAsync("measure_series", args, timeout.Token, async (done, _, token) =>
+        {
+            if (done != 1)
+                return;
+            await Assert.That((await session.CallAsync("measure_series", args, token)).IsError).IsTrue();
+            await Assert.That((await Call(session, "select_device", """{"port":"COM4"}""").WaitAsync(token)).IsError).IsTrue();
+            await Result(session, "start_waveform", _steps).WaitAsync(token);
+            var stopped = await Result(session, "stop_waveform").WaitAsync(token);
+            await Assert.That(stopped.GetProperty("outputEnabled").GetBoolean()).IsFalse();
+        });
+        var change = result.StructuredContent!.Value.GetProperty("setpointChanges").EnumerateArray().Single();
+        await Assert.That(change.GetProperty("timing").GetString()).IsEqualTo("command");
+        await Assert.That(change.GetProperty("from").GetDecimal()).IsEqualTo(2m);
+        await Assert.That(change.GetProperty("to").GetDecimal()).IsEqualTo(1m);
+    }
+
+    [Test]
+    public async Task CancelingASeriesReleasesTheSelectionAndReportsNoFurtherProgress()
+    {
+        var first = new ScriptedPort(_identity, "2", "0.1", "2", "0", "0");
+        var second = new ScriptedPort("KIPRIM,DC310S,TEST456,FV:V5.1.0", "1", "0.2", "0", "0", "0");
+        await using var session = new McpSession(name => new Dc310s(name == "COM3" ? first : second),
+            () => [_first, _second], null, false);
+        await Result(session, "select_device", """{"port":"COM3"}""");
+        using var stop = new CancellationTokenSource();
+        var progress = new List<int>();
+        var running = session.CallAsync("measure_series", JsonNode.Parse("""{"count":2,"intervalMs":60000}"""),
+            stop.Token, (done, _, _) =>
+            {
+                progress.Add(done);
+                return Task.CompletedTask;
+            }).AsTask();
+        stop.Cancel();
+        await Assert.That(() => running.WaitAsync(TimeSpan.FromSeconds(5))).Throws<OperationCanceledException>();
+        await Assert.That(progress).IsEquivalentTo([1]);
+        await Result(session, "select_device", """{"port":"COM4"}""");
+        var next = await Result(session, "measure_series", """{"count":1,"intervalMs":60000}""");
+        await Assert.That(next.GetProperty("port").GetString()).IsEqualTo("COM4");
+    }
+
+    [Test]
+    public async Task EndOfInputCancelsTheSeriesAfterTheFirstProgressNotification()
+    {
+        var port = new ScriptedPort(_identity, "2", "0.1", "2", "0", "0");
+        await using var session = new McpSession(_ => new Dc310s(port), () => [_first], null, false);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var input = new Pipe();
+        var output = new Pipe();
+        var server = session.RunAsync(timeout.Token, new ModelContextProtocol.Server.StreamServerTransport(
+            input.Reader.AsStream(), output.Writer.AsStream()));
+        await using var client = await McpClient.CreateAsync(new StreamClientTransport(
+            input.Writer.AsStream(), output.Reader.AsStream()), cancellationToken: timeout.Token);
+        var first = new TaskCompletionSource<ModelContextProtocol.ProgressNotificationValue>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var progress = new Progress<ModelContextProtocol.ProgressNotificationValue>(value => first.TrySetResult(value));
+        var args = new Dictionary<string, object?> { ["count"] = 2, ["intervalMs"] = 60000 };
+        var call = client.CallToolAsync("measure_series", args, progress, cancellationToken: timeout.Token);
+        var notification = await first.Task.WaitAsync(timeout.Token);
+        await Assert.That(notification.Progress).IsEqualTo(1);
+        await Assert.That(notification.Total).IsEqualTo(2);
+        await input.Writer.CompleteAsync();
+        await server.WaitAsync(timeout.Token);
+        await Assert.That(port.Commands.Count(c => c == "MEASure:VOLTage?")).IsEqualTo(1);
+        // The client can see the closed pipe before it receives the canceled request's error.
+        var error = await Assert.That(() => call.AsTask()).Throws<Exception>();
+        await Assert.That(error is IOException or ModelContextProtocol.McpProtocolException).IsTrue();
+    }
+
+    [Test]
+    public async Task ProgressFailureLeavesTheSerialConnectionAndPlaybackIntact()
+    {
+        var port = new ScriptedPort(_identity, "32", "10.2", "OFF", "0.1", "1", "ON",
+            "1", "0.1", "1", "0.05", "0.05", "OFF");
+        await using var session = new McpSession(_ => new Dc310s(port), () => [_first], null, true);
+        await Result(session, "start_waveform", _steps);
+        var result = await session.CallAsync("measure_series", JsonNode.Parse("""{"count":2,"intervalMs":1}"""),
+            reportProgress: (_, _, _) => throw new IOException("Client write failed."));
+        await Assert.That(result.IsError).IsTrue();
+        await Assert.That(port.Commands).DoesNotContain("OUTPut 0");
+        var stopped = await Result(session, "stop_waveform");
+        await Assert.That(stopped.GetProperty("outputEnabled").GetBoolean()).IsFalse();
+    }
+
+    [Test]
+    public async Task FailedSeriesRechecksIdentityBeforeTheNextMeasurement()
+    {
+        var port = new ScriptedPort(_identity, "2", "0.1", null);
+        var replacement = new ScriptedPort("KIPRIM,DC310S,CHANGED,FV:V5.1.0");
+        var ports = new Queue<ScriptedPort>([port, replacement]);
+        await using var session = new McpSession(_ => new Dc310s(ports.Dequeue()), () => [_first], null, false);
+        var series = await Call(session, "measure_series", """{"count":2,"intervalMs":1}""");
+        await Assert.That(series.IsError).IsTrue();
+        await Assert.That((await Call(session, "measure")).IsError).IsTrue();
+        await Assert.That(replacement.Commands).IsEquivalentTo(["open", "*IDN?", "dispose"], CollectionOrdering.Matching);
     }
 
     private static Task<CallToolResult> Call(McpSession session, string name, string json = "{}") =>
